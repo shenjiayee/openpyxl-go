@@ -1,0 +1,102 @@
+# openpyxl-go 中文 API 手册
+
+在项目根目录运行 `go doc -all .` 查看完整签名和字段。所有返回 `error` 的调用都需要检查错误。下文的 `book` 指 `*Workbook`，`sheet` 指 `*Worksheet`。坐标采用 A1 格式，行、列从 1 开始，工作表索引从 0 开始。
+
+## 选择读写方式
+
+| 操作 | 接口与行为 |
+| --- | --- |
+| 新建 | `NewWorkbook()` 返回空工作簿。先用 `AddSheet(name)` 创建数据页。 |
+| 编辑 | `LoadWorkbook(path)` 或 `LoadWithOptions(path, ReadOptions{...})`。文件在载入后关闭，工作簿在内存中保留可编辑数据和原始文件部件。 |
+| 限制输入 | `ReadOptions.MaxUncompressedBytes` 限制 ZIP 条目声明的解压总大小，0 表示不限。仍需使用可信来源。 |
+| 获取缓存 | `ReadOptions.DataOnly` 读取公式缓存，无缓存时值为空。用此模式另存将丢失公式。 |
+| 另存 | `Save(path)` 使用排他创建，已有文件会返回错误。含宏工作簿可用 `HasMacros()` 检查，需另存为 `.xlsm`。 |
+| 写入流 | `Write(dst)` 输出至 `io.Writer`，调用者负责关闭目标。 |
+| 日期系统 | `Date1904()` 查询，`SetDate1904(true)` 切换为 1904 系统。已解析的日期保持原时刻。 |
+
+### 只读模式
+
+`OpenReadOnly(path, options)` 返回 `ReadOnlyWorkbook`。用 `SheetNames()` 获取页名，`Rows(name, visit)` 按文件顺序回调。每个 `RowCell` 含列号、单元格、样式和富文本片段。空行或空列可能在文件中省略。回调返回错误即停止，再次调用会重新扫描。最后调用 `Close()`。图表页没有单元格，不能调用 `Rows`。
+
+### 只写模式
+
+`NewWriteOnly(dst)` 返回 `WriteOnlyWorkbook`。每次 `StartSheet(name)` 结束上一页。通过 `Append(values...)` 按顺序写行，`StyledValue` 为单元格指定样式。调用 `Close()` 写完 ZIP 目录后才能读取结果。已写入的行不能回改，写入失败时应丢弃不完整的输出。下面的函数可在已导入 `io` 和本项目的 Go 文件中使用。
+
+```go
+func export(dst io.Writer) error {
+    w := openpyxl.NewWriteOnly(dst)
+    if err := w.StartSheet("销售"); err != nil { return err }
+    title := openpyxl.StyledValue{
+        Value: "地区", Style: openpyxl.Style{Bold: true},
+    }
+    if err := w.Append(title, "金额"); err != nil { return err }
+    if err := w.Append("华东", 21000); err != nil { return err }
+    return w.Close()
+}
+```
+
+普通工作簿支持只读状态下并发导出。编辑同一工作簿时请由调用方同步。不要在扫描或写入过程中并发关闭流。
+
+## 管理工作表
+
+| 接口 | 行为 |
+| --- | --- |
+| `Sheets()`、`SheetNames()`、`Sheet(name)`、`SheetIndex(name)` | 获取工作表、页名和位置。查找不区分大小写。返回的工作表指针仍指向原工作簿。 |
+| `AddSheet(name)`、`RenameSheet(old, name)` | 名称最长 31 个字符。重命名会改写常规跨表公式、定义名称与支持的图表引用。 |
+| `MoveSheet(name, index)` | 移到指定的最终位置。 |
+| `CopySheet(source, name)` | 在本工作簿内复制单元格、样式、合并区域、尺寸、批注、超链接和基本页面设置。表格、透视表与绘图不随副本复制。 |
+| `DeleteSheet(name)` | 删除工作表，保留至少一个可见页。指向删除页的普通公式引用变为 `#REF!`。另存时清除该页独占的关联部件。 |
+| `ActiveSheet()`、`SetActiveSheet(name)` | 获取或指定活动页。空工作簿返回 nil。 |
+| `Name()`、`Visibility()`、`SetVisibility(state)` | 查询页名，查看或设置 `visible`、`hidden`、`veryHidden`。 |
+| `AddChartSheet(name, source, chart)`、`IsChartSheet()` | 从数据页创建独立图表页。工作表列表包括图表页，处理网格前可据此跳过。 |
+
+## 单元格、范围和结构编辑
+
+- `Cell(ref)` 返回 `Cell{DataType, Value}`。数字为 `float64`，空白为 `nil`，文本为 `string`，布尔为 `bool`。类型代码分别为 `n`、`n`、`s`、`b`。日期为 `d`，公式为 `f`，Excel 错误值为 `e`。
+- `SetCell(ref, value)` 可写入 nil、int、float64、bool、string、time.Time、time.Duration 和下述公式类型。普通字符串以等号开头时仍是文本。日期无时区，保留原钟面时间至毫秒。纯时间以公元 0 年 1 月 1 日表示。
+- `Size()` 返回最后占用的行、列，包含合并和区域公式的范围。空表为 (0, 0)。`Append(values...)` 在末尾追加一行。
+- `Range("B2:D8", visit)` 逐格回调坐标和值。`IterRows` 和 `IterCols` 在指定矩形内按行或列回调一组 `Cell`，包含空白位置，回调返回错误可提前终止。
+- `InsertRows(at, count)`、`InsertCols(at, count)` 从指定位置前插入。`DeleteRows`、`DeleteCols` 从指定位置起删除。
+- `MoveRange(ref, rows, cols, translate)` 支持正负偏移，覆盖目标区域。传入 true 只平移被移动公式里的相对引用。行列编辑不会全面重算其他区域、图表、条件格式或外部文件中的依赖。
+- `MergeCells(ref)` 仅保留左上角的值，`MergedRanges()` 返回范围列表，`UnmergeCells(ref)` 不会恢复已清除的值。
+
+## 公式与工作簿引用
+
+普通公式使用 `Formula("=SUM(B2:B5)")`。数组公式用 `ArrayFormula{Range: "C1:C4", Formula: "=A1:A4*B1:B4"}`。模拟运算表公式用 `DataTableFormula{Range: "D2:D5", Input1: "B1"}`。区域公式写在左上角。普通公式读取后为带等号的字符串。共享公式会转换为各个单元格对应的表达式。
+
+`TokenizeFormula(expr)` 返回保留空白的 `FormulaToken` 列表，`TranslateFormula(expr, from, to)` 平移常见的 A1 引用。公式工具不提供求值或完整 Excel 语法检查。
+
+`DefineName(name, expression)` 设置全局名称，`DefinedNames()` 返回副本。`AddExternalLink(target, sheets...)` 返回从 1 开始的链接索引，公式示例为 `='[1]Sales'!A1`。`ExternalLinks()` 按索引顺序返回目标。库不会访问链接指向的文件。
+
+## 格式、批注、视图与打印
+
+| 接口 | 设置 |
+| --- | --- |
+| `Style(ref)`、`SetStyle(ref, style)` | 读取并替换整套 `Style`。可设置字体、数字格式、对齐、渐变、边框和保护。颜色使用 RRGGBB、AARRGGBB 或 `theme:4` 等主题索引。渐变用 `FillColor`、`GradientEnd`、`GradientAngle`。边框使用 `Border`。 |
+| `AddNamedStyle(name, style)`、`NamedStyles()`、`SetNamedStyle(ref, name)` | 在工作簿中注册和查询命名样式，在工作表中应用。 |
+| `SetRichText(ref, runs...)`、`RichText(ref)` | 写入或读取 `TextRun`。普通 `Cell` 仍返回拼接的文本。 |
+| `SetComment`、`Comment` | 写入和读取传统批注，包含作者与文本。 |
+| `SetHyperlink`、`Hyperlink` | 支持 HTTP(S)、mailto 和以 # 开头的内部地址。 |
+| `SetRowDimension`、`RowDimension`、`SetColumnDimension`、`ColumnDimension` | `Dimension.Size` 行高单位为磅，列宽单位为 Excel 字符宽度。`Hidden` 控制隐藏。 |
+| `GroupRows`、`GroupCols` | 依次传入起始位置、结束位置、0 至 7 的大纲级别和是否隐藏。 |
+| `View()`、`SetView(v)` | `SheetView` 控制网格线、选区和缩放比例。 |
+| `FreezePanes(ref)`、`SetAutoFilter(ref)` | 冻结位置为首个可滚动单元格，A1 取消冻结。筛选范围包含表头。 |
+| `PageSetup()`、`SetPageSetup(p)` | 支持方向、纸张代码、缩放、打印区域、页眉页脚、手动分页和以英寸计的 `PageMargins`。 |
+| `SetPrintTitles("1:2", "A:B")` | 重复打印第 1、2 行和 A、B 列，空字符串表示清除对应设置。 |
+
+## 报表与数据规则
+
+- `AddTable(Table{...})` 创建带筛选的 Excel 表格。表头必须是唯一且非空的文本。用 `Tables()` 查询。`DeleteTable(name)` 删除表格定义，保留单元格。
+- `AddDataValidation(DataValidation{...})` 支持 whole、decimal、list、date、time、textLength 和 custom。列表常量示例为 `"A,B"`，公式不要带前导等号。`DataValidations()` 查询规则。用从零开始的索引调用 `SetDataValidation(index, rule)` 或 `DeleteDataValidation(index)`。可设置 `Prompt`、`PromptTitle`、`ShowInput`、`ErrorTitle`、`ErrorStyle` 和 `HideDropdown`。替换会重建该条规则，未修改规则的原始 XML 会保留。
+- `ConditionalFormats()` 按文档顺序列出标准条件格式的区域、类型、优先级和规则 XML。`ClearConditionalFormatting(ref)` 清除完整区域匹配的所有规则，忽略大小写和绝对引用符号，保留仅部分重叠的区域。Go 写入时不会自动执行规则。
+- `AddColorScale`、`AddFormulaRule` 接受 `ColorScale` 和 `FormulaRule`。`AddDataBar(ref, color)`、`AddIconSet(ref, "3Arrows")`、`AddDuplicateRule(ref, color)`、`AddRankRule(ref, color, rank, bottom)` 分别设置数据条、图标、重复值和排名。
+- `AddChart(anchor, Chart{...})` 支持 column、bar、line、area、pie、doughnut、scatter、radar，以及 column3D、bar3D、line3D、area3D、pie3D、surface、surface3D、stock、bubble、ofPie。气泡图使用 `BubbleSizes` 为每个系列指定等长的大小区域。`SetChartTitle(index, title)` 单独修改图表标题。多系列用 `[]ChartSeries` 指定名称和数值区域。柱形、面积和折线可以组合。类别和数值必须是同一数据表中等长的单列范围。
+- `AddImage(anchor, data)` 嵌入 PNG 或 JPEG。`Objects()` 返回 `EmbeddedObject`，可读取锚点、图表 XML 和图片原始字节。`DeleteObject(index)`、`ReplaceImage(index, anchor, data)`、`ReplaceChart(index, anchor, chart)` 使用 `Objects()` 的零基索引。替换后的对象排到绘图顺序末尾，连续编辑时需重新确认索引。这些操作仅适用于普通工作表。
+- `DeleteComment(ref)` 和 `DeleteHyperlink(ref)` 删除指定单元格的传统批注和链接，保留单元格值。
+- `AddPivotTable(PivotTable{...})` 根据相邻的文本列与数字列分组求和。`AddPivotWithOptions` 使用 `PivotOptions` 指定 sum、count、average、min、max、countNums、product、var、varp、stdDev、stdDevp。除最后一列外的列均为文本分组字段，`Filters` 为每个字段匹配一个标签，`Include` 可匹配多个标签。`PivotTables()` 返回 `PivotInfo`。`DeletePivotTable(name)` 删除透视表定义并清理独占缓存，保留已写入的结果单元格。已载入文件中的原有透视表需在 Excel 中刷新。
+
+## 文档属性与保护
+
+`Properties()`、`SetProperties` 读取或替换核心文档属性。`CustomProperties()`、`SetCustomProperty` 处理文本、32 位整数、布尔、有限浮点数和时间。
+
+`ProtectStructure`、`UnprotectStructure` 设置或清除工作簿结构保护。`Protect`、`Unprotect` 设置或清除工作表编辑限制。`Style.Unlocked` 和 `Style.FormulaHidden` 控制受保护工作表内的单元格行为。传统编辑保护不加密文件。宏仅按原始部件保留，不创建或执行 VBA。
