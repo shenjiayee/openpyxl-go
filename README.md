@@ -100,3 +100,7 @@ func printRows(path string) error {
 - 未经编辑的部件可能仍含共享字符串、外部链接、宏及透视缓存。另存不能用于清除敏感信息。
 
 更多限制、参数和示例见[中文 API 手册](doc/api.md)。
+
+## 许可证
+
+openpyxl-go 采用 [MIT 许可证](LICENSE)，与 Python openpyxl 3.1.5 一致。原始版权声明和许可全文见[上游许可](UPSTREAM-LICENSE.rst)。
