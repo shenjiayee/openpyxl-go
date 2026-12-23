@@ -56,8 +56,8 @@ func export(dst io.Writer) error {
 - `SetCell(ref, value)` 可写入 nil、int、float64、bool、string、time.Time、time.Duration 和下述公式类型。普通字符串以等号开头时仍是文本。日期无时区，保留原钟面时间至毫秒。纯时间以公元 0 年 1 月 1 日表示。
 - `Size()` 返回最后占用的行、列，包含合并和区域公式的范围。空表为 (0, 0)。`Append(values...)` 在末尾追加一行。
 - `Range("B2:D8", visit)` 逐格回调坐标和值。`IterRows` 和 `IterCols` 在指定矩形内按行或列回调一组 `Cell`，包含空白位置，回调返回错误可提前终止。
-- `InsertRows(at, count)`、`InsertCols(at, count)` 从指定位置前插入。`DeleteRows`、`DeleteCols` 从指定位置起删除。
-- `MoveRange(ref, rows, cols, translate)` 支持正负偏移，覆盖目标区域。传入 true 只平移被移动公式里的相对引用。行列编辑不会全面重算其他区域、图表、条件格式或外部文件中的依赖。
+- `InsertRows(at, count)`、`InsertCols(at, count)` 从指定位置前插入。`DeleteRows`、`DeleteCols` 从指定位置起删除。编辑会同步改写公式、定义名称、超链接、数据验证、条件格式、图表和已载入透视缓存中的单元格引用及区域；删除后失效的公式引用变为 `#REF!`，完全失效的条件格式、颜色刻度和验证规则会被移除，表格范围随插删自动扩展或收缩。在表格内部插入列会增加无表头列，因此返回错误。
+- `MoveRange(ref, rows, cols, translate)` 支持正负偏移，覆盖目标区域。传入 true 平移被移动公式里的相对引用；区域外指向被移动单元格的公式、定义名称、条件格式、数据验证、超链接和图表引用同步平移，跨越移动区域边界的引用返回错误。行列编辑不会自动修复外部工作簿中的引用，已载入文件中的透视表仍由客户端刷新。
 - `MergeCells(ref)` 仅保留左上角的值，`MergedRanges()` 返回范围列表，`UnmergeCells(ref)` 不会恢复已清除的值。
 
 ## 公式与工作簿引用

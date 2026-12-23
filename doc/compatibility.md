@@ -10,7 +10,7 @@
 | create_chartsheet、chartsheets | AddChartSheet、IsChartSheet | 建立、激活、重命名源页、删除和保留独立图表页 | 独立图表页没有数据网格 |
 | read_only、write_only | OpenReadOnly、NewWriteOnly | 稀疏行、提前停止、空表、带格式的多页流式输出 | 流式写入不能修改已提交的行 |
 | cell、append、iter_rows、iter_cols、values | Cell、SetCell、Append、Range、IterRows、IterCols | A1 边界、空白、类型、回调终止、失败回滚 | 数值默认使用 float64 |
-| insert_rows、delete_rows、insert_cols、delete_cols、move_range | InsertRows、DeleteRows、InsertCols、DeleteCols、MoveRange | 重叠移动、常见相对引用、样式和批注随单元格移动，部分区域冲突返回错误 | 不全面维护图表、条件格式、外部依赖或结构化引用 |
+| insert_rows、delete_rows、insert_cols、delete_cols、move_range | InsertRows、DeleteRows、InsertCols、DeleteCols、MoveRange | 重叠移动、公式/定义名称/超链接/数据验证/条件格式/图表/透视缓存引用同步更新、表格结构化引用范围维护、样式和批注随单元格移动，拆分移动返回错误 | 不修复外部工作簿中的引用，不修改已载入透视表的布局；表格内部插列返回错误；不重算公式 |
 | 合并与维度 | MergeCells、UnmergeCells、SetRowDimension、SetColumnDimension、GroupRows、GroupCols | 合并范围、尺寸、隐藏和大纲 | 合并丢弃非左上角的值 |
 | epoch、日期格式 | Date1904、SetDate1904、time.Time、time.Duration | 1900 和 1904、ISO 日期、时刻、累计时长、跨系统转换 | 毫秒精度，无时区，采用 Go 时长范围 |
 | 样式、富文本 | Style、AddNamedStyle、SetNamedStyle、SetRichText、RichText | 名称、字体、主题色、两端渐变、边框、锁定、内联富文本、共享字符串 | 多段渐变或复杂样式读取为有限字段，未改动的原始定义尽量保留 |

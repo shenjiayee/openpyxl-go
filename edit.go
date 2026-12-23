@@ -116,6 +116,14 @@ func (s *Worksheet) shift(rows, insert bool, at, count int) error {
 	if rows {
 		dims = s.rowDims
 	}
+	if !rows && insert {
+		for _, t := range s.extras.tables {
+			r, err := cellRegion(t.Range)
+			if err == nil && at > r.first.col && at <= r.last.col {
+				return fmt.Errorf("inserted columns would add a blank column to table %s", t.Name)
+			}
+		}
+	}
 	next := map[int]Dimension{}
 	for n, d := range dims {
 		if i, keep := shift(n); keep {
@@ -125,7 +133,37 @@ func (s *Worksheet) shift(rows, insert bool, at, count int) error {
 			next[i] = d
 		}
 	}
-	if err := s.transform(move, false); err != nil {
+	var mapping *refMapping
+	var tableMap func(region) (region, refStatus)
+	axisMap := axisRangeMap(insert, at, count)
+	if rows {
+		mapping = rowShiftMapping(s.name, insert, at, count)
+		tableMap = func(r region) (region, refStatus) {
+			f, l, st := axisMap(r.first.row, r.last.row)
+			if st == refGone {
+				return r, refGone
+			}
+			r.first.row, r.last.row = f, l
+			return r, st
+		}
+	} else {
+		mapping = colShiftMapping(s.name, insert, at, count)
+		tableMap = func(r region) (region, refStatus) {
+			f, l, st := axisMap(r.first.col, r.last.col)
+			if st == refGone {
+				return r, refGone
+			}
+			r.first.col, r.last.col = f, l
+			return r, st
+		}
+	}
+	if err := s.applyRefMap(mapping, nil, false); err != nil {
+		return err
+	}
+	if err := s.transform(move, false, tableMap); err != nil {
+		return err
+	}
+	if err := s.applyRefMap(mapping, nil, true); err != nil {
 		return err
 	}
 	if rows {
@@ -195,12 +233,21 @@ func (s *Worksheet) MoveRange(ref string, rows, cols int, translate bool) error 
 			return err
 		}
 	}
-	return s.transform(func(p position) (position, bool) {
+	mapping := moveRefMapping(s.name, r, rows, cols)
+	skipBefore := func(sh *Worksheet, p position) bool { return sh == s && r.contains(p) }
+	skipAfter := func(sh *Worksheet, p position) bool { return sh == s && dst.contains(p) }
+	if err := s.applyRefMap(mapping, skipBefore, false); err != nil {
+		return err
+	}
+	if err := s.transform(func(p position) (position, bool) {
 		if r.contains(p) {
 			return offset(p), true
 		}
 		return p, !dst.contains(p)
-	}, translate)
+	}, translate, nil); err != nil {
+		return err
+	}
+	return s.applyRefMap(mapping, skipAfter, true)
 }
 
 func remap[V any](src map[position]V, move transform) (map[position]V, error) {
@@ -218,7 +265,7 @@ func remap[V any](src map[position]V, move transform) (map[position]V, error) {
 	return dst, nil
 }
 
-func (s *Worksheet) transform(move transform, translate bool) error {
+func (s *Worksheet) transform(move transform, translate bool, tableMap func(region) (region, refStatus)) error {
 	cells, err := remap(s.cells, move)
 	if err != nil {
 		return err
@@ -259,6 +306,16 @@ func (s *Worksheet) transform(move transform, translate bool) error {
 		area, err := cellRegion(v.Range)
 		if err != nil {
 			return err
+		}
+		if tableMap != nil {
+			next, st := tableMap(area)
+			if st == refGone || st == refSplit {
+				return fmt.Errorf("edit would invalidate table %s", v.Name)
+			}
+			if st == refChanged {
+				tables[i].Range = next.first.String() + ":" + next.last.String()
+			}
+			continue
 		}
 		a, left := move(area.first)
 		b, right := move(area.last)
