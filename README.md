@@ -86,7 +86,8 @@ func printRows(path string) error {
 | 数据验证 | `AddDataValidation`、`DataValidations` | 整数、小数、列表、日期、时间、文本长度和自定义公式 |
 | 条件格式 | `AddColorScale`、`AddFormulaRule` | 双色渐变、公式规则、数据条、图标集、重复值和排名 |
 | 绘图 | `AddChart`、`AddImage`、`Objects` | 多系列、组合图、散点、雷达、面积、圆环等八类图表，PNG、JPEG 图片和对象提取 |
-| 透视表 | `AddPivotTable`、`PivotTables` | 支持多列分组、标签筛选、求和、计数、均值和极值。多维场景使用 `AddPivotWithOptions` |
+| 透视表 | `AddPivotTable`、`AddPivotWithOptions`、`PivotTables` | 支持多列分组、行列交叉布局、多度量值、标签筛选、求和、计数、均值和极值，以及切片器 `AddSlicer` |
+| 数据模型 | `HasDataModel` | 检测并原样保留 Power Pivot 模型部件，不创建或修改数据模型 |
 | 宏文件 | `HasMacros` | 保留原有 VBA 部件，含宏工作簿使用 `.xlsm` 另存，不创建、修改或执行 VBA |
 
 新建透视表会立即写入结果，另存时根据当前源数据重新生成输出和缓存。已从文件载入的透视表按原定义保留，修改源数据后需要在 Excel 中刷新。视图和验证设置由 Excel 应用，Go 的 `SetCell` 不执行数据验证规则。

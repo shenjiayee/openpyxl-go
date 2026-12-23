@@ -50,6 +50,7 @@ type sheetFeatures struct {
 	filter, freeze             string
 	drawings                   []drawing
 	pivots                     []PivotTable
+	slicers                    []Slicer
 }
 
 func (s *Worksheet) readFeatures() error {

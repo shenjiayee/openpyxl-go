@@ -239,17 +239,27 @@ func (b *Workbook) build(pending map[string]func(io.Writer) error) (parts, error
 	if err != nil {
 		return nil, err
 	}
-	var listed struct {
-		Sheets []struct {
-			ID int `xml:"sheetId,attr"`
-		} `xml:"sheet"`
-	}
-	if err := xml.Unmarshal([]byte(book.get("sheets")), &listed); err != nil {
+	sheetList, err := splitXML(book.get("sheets"))
+	if err != nil {
 		return nil, err
 	}
+	sheetIDs := map[*Worksheet]int{}
 	maxID := 0
-	for _, v := range listed.Sheets {
-		maxID = max(maxID, v.ID)
+	for _, block := range sheetList.blocks {
+		id, _ := strconv.Atoi(attr(block.raw, "sheetId"))
+		maxID = max(maxID, id)
+		rel := attr(block.raw, "id")
+		for _, s := range b.sheets {
+			if s.relID != "" && s.relID == rel {
+				sheetIDs[s] = id
+			}
+		}
+	}
+	for _, s := range b.sheets {
+		if s.file == "" {
+			maxID++
+			sheetIDs[s] = maxID
+		}
 	}
 	if len(b.styles.values) > 0 {
 		file := b.stylePath
@@ -301,8 +311,7 @@ func (b *Workbook) build(pending map[string]func(io.Writer) error) (parts, error
 				return nil, err
 			}
 			ids[originalSheet] = id
-			maxID++
-			list, err := appendXML(book.get("sheets"), fmt.Sprintf(`<sheet xmlns:r="%s" name="%s" sheetId="%d" r:id="%s"/>`, relNS, escape(s.name), maxID, id))
+			list, err := appendXML(book.get("sheets"), fmt.Sprintf(`<sheet xmlns:r="%s" name="%s" sheetId="%d" r:id="%s"/>`, relNS, escape(s.name), sheetIDs[originalSheet], id))
 			if err != nil {
 				return nil, err
 			}
@@ -338,6 +347,9 @@ func (b *Workbook) build(pending map[string]func(io.Writer) error) (parts, error
 			d = old
 		}
 		if err := s.applyFeatures(p, file, &d); err != nil {
+			return nil, err
+		}
+		if err := s.writeSlicers(p, bookPath, &book, file, &d, sheetIDs); err != nil {
 			return nil, err
 		}
 		d.order(sheetOrder)
