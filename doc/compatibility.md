@@ -18,7 +18,7 @@
 | 批注和链接 | SetComment、DeleteComment、SetHyperlink、DeleteHyperlink、AddExternalLink | 传统批注、内部及外部超链接、外部工作簿引用顺序 | 不获取外部数据，不创建线程式批注 |
 | 数据验证和条件格式 | AddDataValidation、SetDataValidation、DeleteDataValidation、ConditionalFormats、ClearConditionalFormatting、AddFormulaRule、AddColorScale、AddDataBar、AddIconSet、AddRankRule、AddDuplicateRule | 规则经过 openpyxl 复读及样本 XML 对比 | 不执行规则，不覆盖全部 Office 扩展 |
 | 表格、筛选与冻结 | AddTable、DeleteTable、SetAutoFilter、FreezePanes | 表头、表格范围、内置样式、筛选按钮和冻结位置 | 不执行排序筛选 |
-| 图表、图片 | AddChart、AddImage、Objects、ReplaceImage、ReplaceChart、DeleteObject | 十八种图表配置、同轴组合、PNG 字节、锚点、引用关系 | 未验证桌面 Excel 渲染、任意形状或复杂图表编辑 |
+| 图表、图片 | AddChart、AddImage、Objects、SetChartTitle、SetChartAxis、SetChartSeriesName、SetChartSeriesColor、SetChartSeriesLabels、SetChartSeriesMarker、SetChartSeriesSmooth、SetObjectAnchor、SetObjectSize、SetObjectName、ReplaceImage、ReplaceChart、DeleteObject | 十八种图表配置、同轴组合、轴范围/单位/网格线/标题、系列名称/颜色/标签/标记/平滑、对象锚点/尺寸/名称、PNG 字节和引用关系，经 openpyxl 复读 | 双单元格锚点不支持移动或缩放，图表颜色仅支持 RGB，只编辑首个同类坐标轴；未验证桌面 Excel 渲染或任意形状 |
 | 数据透视 | AddPivotTable、AddPivotWithOptions、PivotTables、DeletePivotTable | 多列文本分组、多标签筛选、单个数值字段、十一种聚合、缓存和结果 | 不支持任意字段布局、切片器和数据模型。已导入缓存由客户端刷新 |
 | 打印 | PageSetup、SetPageSetup、SetPrintTitles | 方向、纸张、页边距、打印区域、重复行列、常规页眉页脚和分页 | 未验证打印预览、各打印机或不同奇偶页配置 |
 | 元数据、定义名称 | Properties、CustomProperties、DefinedNames | 核心属性、常见自定义值、全局名称和局部名称索引调整 | 不提供完整的自定义 XML 编辑 |

@@ -21,6 +21,7 @@ type drawing struct {
 	anchor        position
 	width, height int
 	format, data  string
+	name          string
 }
 
 // ChartSeries references one column of numeric values on the current sheet.
@@ -223,7 +224,7 @@ func (s *Worksheet) AddChart(ref string, c Chart) error {
 		style = fmt.Sprintf(`<style val="%d"/>`, c.Style)
 	}
 	data := `<chartSpace xmlns="` + chartNS + `" xmlns:a="` + artNS + `">` + style + `<chart>` + title + view + "<plotArea>" + plot.String() + axes + "</plotArea>" + legend + `<plotVisOnly val="1"/></chart></chartSpace>`
-	s.extras.drawings = append(s.extras.drawings, drawing{anchor, c.Width, c.Height, "chart", data})
+	s.extras.drawings = append(s.extras.drawings, drawing{anchor: anchor, width: c.Width, height: c.Height, format: "chart", data: data})
 	return nil
 }
 
@@ -244,7 +245,7 @@ func (s *Worksheet) AddImage(ref string, data []byte) error {
 	if kind != "png" && kind != "jpeg" || cfg.Width > 100000 || cfg.Height > 100000 {
 		return fmt.Errorf("invalid image")
 	}
-	s.extras.drawings = append(s.extras.drawings, drawing{anchor, cfg.Width, cfg.Height, kind, string(data)})
+	s.extras.drawings = append(s.extras.drawings, drawing{anchor: anchor, width: cfg.Width, height: cfg.Height, format: kind, data: string(data)})
 	return nil
 }
 
@@ -328,7 +329,11 @@ func (s *Worksheet) writeDrawings(p parts, file string, d *document) error {
 		if err != nil {
 			return err
 		}
-		meta := fmt.Sprintf(`<cNvPr id="%d" name="%s %d"/>`, maxID, kind, maxID)
+		name := ob.name
+		if name == "" {
+			name = fmt.Sprintf("%s %d", kind, maxID)
+		}
+		meta := fmt.Sprintf(`<cNvPr id="%d" name="%s"/>`, maxID, escape(name))
 		body := `<pic><nvPicPr>` + meta + `<cNvPicPr/></nvPicPr><blipFill><a:blip r:embed="` + id + `"/><a:stretch><a:fillRect/></a:stretch></blipFill><spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></spPr></pic>`
 		if kind == "chart" {
 			body = `<graphicFrame macro=""><nvGraphicFramePr>` + meta + `<cNvGraphicFramePr/></nvGraphicFramePr><xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xfrm><a:graphic><a:graphicData uri="` + chartNS + `"><c:chart xmlns:c="` + chartNS + `" r:id="` + id + `"/></a:graphicData></a:graphic></graphicFrame>`
