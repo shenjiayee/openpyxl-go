@@ -72,7 +72,7 @@ func export(dst io.Writer) error {
 
 | 接口 | 设置 |
 | --- | --- |
-| `Style(ref)`、`SetStyle(ref, style)` | 读取并替换整套 `Style`。可设置字体、数字格式、对齐、渐变、边框和保护。颜色使用 RRGGBB、AARRGGBB 或 `theme:4` 等主题索引。渐变用 `FillColor`、`GradientEnd`、`GradientAngle`。边框使用 `Border`。 |
+| `Style(ref)`、`SetStyle(ref, style)` | 读取并替换整套 `Style`。可设置字体、数字格式、对齐、填充、渐变、边框和保护。颜色使用 RRGGBB、AARRGGBB、`theme:4` 主题索引或 `indexed:4` 索引色。渐变用 `FillColor`、`GradientEnd`、`GradientAngle`，或 `GradientStops` 指定多段及任意位置色标。`Pattern` 设置图案填充类型，`BackgroundColor` 设置图案背景色。字体支持 `VertAlign`（上/下标）、`FontFamily`、`FontCharset`；对齐支持 `TextRotation`、`ShrinkToFit`、`Indent`。边框使用 `Border`。 |
 | `AddNamedStyle(name, style)`、`NamedStyles()`、`SetNamedStyle(ref, name)` | 在工作簿中注册和查询命名样式，在工作表中应用。 |
 | `SetRichText(ref, runs...)`、`RichText(ref)` | 写入或读取 `TextRun`。普通 `Cell` 仍返回拼接的文本。 |
 | `SetComment`、`Comment` | 写入和读取传统批注，包含作者与文本。 |

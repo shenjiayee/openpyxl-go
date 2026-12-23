@@ -10,7 +10,7 @@ type gradientXML struct {
 	Stops  []stopXML `xml:"stop"`
 }
 type stopXML struct {
-	Position int       `xml:"position,attr"`
+	Position float64   `xml:"position,attr"`
 	Color    *colorXML `xml:"color"`
 }
 
@@ -92,7 +92,7 @@ func (t *styleTable) withNames() (string, error) {
 		if v.NumberFormat == "" {
 			v.NumberFormat = "General"
 		}
-		index := t.ids[v]
+		index := t.ids[styleKey(v)]
 		if index >= len(cells.blocks) {
 			return "", fmt.Errorf("invalid named style")
 		}

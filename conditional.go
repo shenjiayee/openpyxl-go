@@ -124,5 +124,8 @@ func colorAttribute(v string) string {
 	if c.Theme != nil {
 		return fmt.Sprintf(`theme="%d"`, *c.Theme)
 	}
+	if c.Indexed != nil {
+		return fmt.Sprintf(`indexed="%d"`, *c.Indexed)
+	}
 	return `rgb="` + c.RGB + `"`
 }
