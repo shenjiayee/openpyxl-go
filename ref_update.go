@@ -96,6 +96,11 @@ func (s *Worksheet) applyRefMap(m *refMapping, skip func(*Worksheet, position) b
 		sh := sh
 		e := &sh.extras
 
+		if !sh.chartOnly {
+			if err := sh.mapExtensions(m, sameSheet, add); err != nil {
+				return err
+			}
+		}
 		if len(e.rules) > 0 {
 			var out []conditionalRule
 			changed := false
@@ -264,9 +269,16 @@ func (s *Worksheet) applyRefMap(m *refMapping, skip func(*Worksheet, position) b
 				add(func() { sh.extras.drawings[i].data = next })
 			}
 		}
-		if sameSheet {
+		if !m.external {
 			for i := range e.pivots {
 				pt := e.pivots[i]
+				source := e.pivotOptions[pt.Name].SourceSheet
+				if source == "" {
+					source = sh.name
+				}
+				if !strings.EqualFold(source, m.sheet) {
+					continue
+				}
 				next, err := rewriteSqref(pt.Source, m, true)
 				if err != nil {
 					return err
@@ -296,7 +308,7 @@ func (s *Worksheet) applyRefMap(m *refMapping, skip func(*Worksheet, position) b
 
 	for file, raw := range b.source {
 		if strings.HasPrefix(file, "xl/pivotCache/") && strings.HasSuffix(file, ".xml") {
-			next, changed, err := rewritePivotCacheRef(raw, m.sheet, m)
+			next, changed, err := rewritePivotCacheRef(raw, m.sheet, m, b.renames)
 			if err != nil {
 				return err
 			}

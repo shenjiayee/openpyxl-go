@@ -201,3 +201,36 @@ assert b["Data"].tables["T"].ref=="A1:B4"
 assert b["Data"]["A1"].font.b and b["Data"]["A1"].fill.patternType=="lightGrid"
 assert b["Data"].conditional_formatting["B2:B4"][0].dxf.fill.fgColor.indexed==10`)
 }
+
+func TestPathTintAndFontEffects(t *testing.T) {
+	b := NewWorkbook()
+	s, err := b.AddSheet("Styles")
+	must(t, err)
+	v := Style{FontColor: "theme:4@-0.25", Outline: true, Shadow: true, GradientPath: true, GradientLeft: 0.1, GradientRight: 0.3, GradientTop: 0.2, GradientBottom: 0.4, FillColor: "indexed:4@0.5", GradientEnd: "FF0000"}
+	must(t, s.SetStyle("A1", v))
+	v.GradientRight = 0.7
+	v.Outline = false
+	must(t, s.SetStyle("A2", v))
+	for _, bad := range []Style{{FontColor: "theme:4@NaN"}, {FillColor: "FFFFFF@1.1"}, {GradientTop: 0.5}, {GradientPath: true, GradientLeft: -1, FillColor: "FFFFFF", GradientEnd: "000000"}} {
+		if s.SetStyle("A1", bad) == nil {
+			t.Fatal(bad)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "styles.xlsx")
+	must(t, b.Save(file))
+	loaded, err := LoadWorkbook(file)
+	must(t, err)
+	got, err := loaded.Sheets()[0].Style("A1")
+	must(t, err)
+	if !got.Outline || !got.Shadow || !got.GradientPath || got.GradientRight != 0.3 || got.FontColor != v.FontColor || got.FillColor != v.FillColor {
+		t.Fatal(got)
+	}
+	must(t, loaded.Sheets()[0].SetStyle("B1", got))
+	out := filepath.Join(t.TempDir(), "again.xlsx")
+	must(t, loaded.Save(out))
+	checkPython(t, out, `a=s["B1"]
+assert a.font.shadow and a.font.outline and a.font.color.tint==-0.25
+assert a.fill.type=="path" and (a.fill.left,a.fill.right,a.fill.top,a.fill.bottom)==(0.1,0.3,0.2,0.4)
+assert a.fill.stop[0].color.tint==0.5
+assert s["A2"].fill.right==0.7 and not s["A2"].font.outline`)
+}

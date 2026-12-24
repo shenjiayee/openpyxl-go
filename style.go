@@ -13,28 +13,33 @@ import (
 // gradient and takes precedence over FillColor/GradientEnd.
 // Style 描述直接应用于单元格的格式。颜色可使用 RRGGBB、AARRGGBB、theme:N 或 indexed:N。
 // GradientStops 设置多段或非标准位置渐变，优先于 FillColor/GradientEnd。
+// Append @tint to a color, e.g. theme:4@-0.25. Tint ranges from -1 to 1.
+// 在颜色后追加 @明暗值，如 theme:4@-0.25。取值范围为 -1 到 1。
 type Style struct {
-	Name                                       string
-	GradientEnd                                string
-	GradientAngle                              float64
-	GradientStops                              []GradientStop
-	Pattern, BackgroundColor                   string
-	Diagonal, InsideHorizontal, InsideVertical Border
-	DiagonalUp, DiagonalDown                   bool
-	Unlocked, FormulaHidden                    bool
-	NumberFormat                               string
-	FontName                                   string
-	FontSize                                   float64
-	Bold, Italic, Underline, Strike            bool
-	VertAlign                                  string
-	FontFamily, FontCharset                    int
-	FontColor, FillColor                       string
-	Horizontal, Vertical                       string
-	TextRotation                               int
-	ShrinkToFit                                bool
-	Indent                                     int
-	WrapText                                   bool
-	Left, Right, Top, Bottom                   Border
+	Outline, Shadow                                          bool
+	GradientPath                                             bool
+	GradientLeft, GradientRight, GradientTop, GradientBottom float64
+	Name                                                     string
+	GradientEnd                                              string
+	GradientAngle                                            float64
+	GradientStops                                            []GradientStop
+	Pattern, BackgroundColor                                 string
+	Diagonal, InsideHorizontal, InsideVertical               Border
+	DiagonalUp, DiagonalDown                                 bool
+	Unlocked, FormulaHidden                                  bool
+	NumberFormat                                             string
+	FontName                                                 string
+	FontSize                                                 float64
+	Bold, Italic, Underline, Strike                          bool
+	VertAlign                                                string
+	FontFamily, FontCharset                                  int
+	FontColor, FillColor                                     string
+	Horizontal, Vertical                                     string
+	TextRotation                                             int
+	ShrinkToFit                                              bool
+	Indent                                                   int
+	WrapText                                                 bool
+	Left, Right, Top, Bottom                                 Border
 }
 
 // GradientStop is one gradient color stop. Position is between 0 and 1.
@@ -64,6 +69,14 @@ func (s *Worksheet) Style(ref string) (Style, error) {
 func checkColor(c string) bool {
 	if c == "" {
 		return true
+	}
+	base, raw, ok := strings.Cut(c, "@")
+	if ok {
+		tint, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !finite(tint) || tint < -1 || tint > 1 || base == "" {
+			return false
+		}
+		c = base
 	}
 	if strings.HasPrefix(c, "theme:") {
 		n, err := strconv.Atoi(c[6:])
@@ -95,6 +108,14 @@ func (s *Worksheet) SetStyle(ref string, style Style) error {
 	if style.Name != "" {
 		if _, ok := s.book.styles.named[style.Name]; !ok {
 			return fmt.Errorf("unknown style %q", style.Name)
+		}
+	}
+	if style.GradientPath && (style.GradientAngle != 0 || len(style.GradientStops) == 0 && style.GradientEnd == "") {
+		return fmt.Errorf("path gradient needs colors and no rotation")
+	}
+	for _, edge := range []float64{style.GradientLeft, style.GradientRight, style.GradientTop, style.GradientBottom} {
+		if !finite(edge) || edge < 0 || edge > 1 || edge != 0 && !style.GradientPath {
+			return fmt.Errorf("invalid path gradient offset")
 		}
 	}
 	if !checkColor(style.GradientEnd) || !finite(style.GradientAngle) || style.GradientAngle < 0 || style.GradientAngle > 360 {
@@ -149,6 +170,7 @@ func (s *Worksheet) SetStyle(ref string, style Style) error {
 }
 
 type styleTable struct {
+	slicerStyles  []slicerStyleRecord
 	named         map[string]Style
 	baseNames     map[string]int
 	addedNames    []string
@@ -204,9 +226,10 @@ type numberFormat struct {
 	Code string `xml:"formatCode,attr"`
 }
 type colorXML struct {
-	Theme   *int   `xml:"theme,attr,omitempty"`
-	RGB     string `xml:"rgb,attr,omitempty"`
-	Indexed *int   `xml:"indexed,attr,omitempty"`
+	Tint    float64 `xml:"tint,attr,omitempty"`
+	Theme   *int    `xml:"theme,attr,omitempty"`
+	RGB     string  `xml:"rgb,attr,omitempty"`
+	Indexed *int    `xml:"indexed,attr,omitempty"`
 }
 type valXML struct {
 	Value string `xml:"val,attr"`
@@ -215,6 +238,8 @@ type sizeXML struct {
 	Value float64 `xml:"val,attr"`
 }
 type fontXML struct {
+	Outline   *valXML   `xml:"outline,omitempty"`
+	Shadow    *valXML   `xml:"shadow,omitempty"`
 	Name      *valXML   `xml:"name,omitempty"`
 	Charset   *valXML   `xml:"charset,omitempty"`
 	Family    *valXML   `xml:"family,omitempty"`
@@ -293,6 +318,13 @@ func rgb(c *colorXML) string {
 	if c == nil {
 		return ""
 	}
+	base := baseColor(c)
+	if base != "" && c.Tint != 0 {
+		return base + "@" + strconv.FormatFloat(c.Tint, 'f', -1, 64)
+	}
+	return base
+}
+func baseColor(c *colorXML) string {
 	if c.Theme != nil {
 		return "theme:" + strconv.Itoa(*c.Theme)
 	}
@@ -331,6 +363,7 @@ func (t *styleTable) load(data []byte) error {
 		}
 		if x.Font >= 0 && x.Font < len(doc.Fonts) {
 			f := doc.Fonts[x.Font]
+			v.Outline, v.Shadow = enabled(f.Outline), enabled(f.Shadow)
 			v.Bold, v.Italic, v.Underline, v.Strike = enabled(f.Bold), enabled(f.Italic), enabled(f.Underline), enabled(f.Strike)
 			v.FontColor = rgb(f.Color)
 			if f.Name != nil {
@@ -366,6 +399,8 @@ func (t *styleTable) load(data []byte) error {
 				v.FillColor = rgb(g.Stops[0].Color)
 				v.GradientEnd = rgb(g.Stops[len(g.Stops)-1].Color)
 				v.GradientAngle = g.Degree
+				v.GradientPath = g.Type == "path"
+				v.GradientLeft, v.GradientRight, v.GradientTop, v.GradientBottom = g.Left, g.Right, g.Top, g.Bottom
 				standard := len(g.Stops) == 2 && g.Stops[0].Position == 0 && g.Stops[1].Position == 1
 				if !standard {
 					for _, stop := range g.Stops {
@@ -418,6 +453,14 @@ func flag(b bool) *valXML {
 	return nil
 }
 func color(c string) *colorXML {
+	base, tint, ok := strings.Cut(c, "@")
+	v := baseColorXML(base)
+	if ok && v != nil {
+		v.Tint, _ = strconv.ParseFloat(tint, 64)
+	}
+	return v
+}
+func baseColorXML(c string) *colorXML {
 	if c == "" {
 		return nil
 	}
@@ -479,9 +522,9 @@ func (t *styleTable) marshal() (string, error) {
 			x.ApplyProtection = true
 			x.Protection = &cellProtection{!v.Unlocked, v.FormulaHidden}
 		}
-		fontKey := styleKey(Style{FontName: v.FontName, FontSize: v.FontSize, Bold: v.Bold, Italic: v.Italic, Underline: v.Underline, Strike: v.Strike, FontColor: v.FontColor, VertAlign: v.VertAlign, FontFamily: v.FontFamily, FontCharset: v.FontCharset})
+		fontKey := styleKey(Style{FontName: v.FontName, FontSize: v.FontSize, Bold: v.Bold, Italic: v.Italic, Underline: v.Underline, Strike: v.Strike, Outline: v.Outline, Shadow: v.Shadow, FontColor: v.FontColor, VertAlign: v.VertAlign, FontFamily: v.FontFamily, FontCharset: v.FontCharset})
 		if _, ok := fonts[fontKey]; !ok {
-			f := fontXML{Bold: flag(v.Bold), Italic: flag(v.Italic), Strike: flag(v.Strike), Color: color(v.FontColor)}
+			f := fontXML{Bold: flag(v.Bold), Italic: flag(v.Italic), Strike: flag(v.Strike), Outline: flag(v.Outline), Shadow: flag(v.Shadow), Color: color(v.FontColor)}
 			if v.Underline {
 				f.Underline = &valXML{"single"}
 			}
@@ -504,7 +547,7 @@ func (t *styleTable) marshal() (string, error) {
 			doc.Fonts = append(doc.Fonts, f)
 		}
 		x.Font = fonts[fontKey]
-		fk := styleKey(Style{FillColor: v.FillColor, BackgroundColor: v.BackgroundColor, Pattern: v.Pattern, GradientEnd: v.GradientEnd, GradientAngle: v.GradientAngle, GradientStops: v.GradientStops})
+		fk := styleKey(Style{FillColor: v.FillColor, BackgroundColor: v.BackgroundColor, Pattern: v.Pattern, GradientEnd: v.GradientEnd, GradientAngle: v.GradientAngle, GradientStops: v.GradientStops, GradientPath: v.GradientPath, GradientLeft: v.GradientLeft, GradientRight: v.GradientRight, GradientTop: v.GradientTop, GradientBottom: v.GradientBottom})
 		if _, ok := fills[fk]; !ok {
 			fills[fk] = len(base.Fills) + len(doc.Fills)
 			fill := fillXML{}
@@ -517,7 +560,12 @@ func (t *styleTable) marshal() (string, error) {
 				for i, stop := range stops {
 					xs[i] = stopXML{stop.Position, color(stop.Color)}
 				}
-				fill = fillXML{Gradient: &gradientXML{v.GradientAngle, xs}}
+				g := &gradientXML{Degree: v.GradientAngle, Stops: xs}
+				if v.GradientPath {
+					g.Type = "path"
+					g.Left, g.Right, g.Top, g.Bottom = v.GradientLeft, v.GradientRight, v.GradientTop, v.GradientBottom
+				}
+				fill = fillXML{Gradient: g}
 			} else {
 				pattern := v.Pattern
 				if pattern == "" {

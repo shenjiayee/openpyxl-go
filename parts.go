@@ -349,6 +349,14 @@ func (b *Workbook) build(pending map[string]func(io.Writer) error) (parts, error
 		if err := s.applyFeatures(p, file, &d); err != nil {
 			return nil, err
 		}
+		if s.extras.sparkXML != "" {
+			if err := s.mergeSparks(&d); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.writeThreads(p, bookPath, file); err != nil {
+			return nil, err
+		}
 		if err := s.writeSlicers(p, bookPath, &book, file, &d, sheetIDs); err != nil {
 			return nil, err
 		}
@@ -363,6 +371,9 @@ func (b *Workbook) build(pending map[string]func(io.Writer) error) (parts, error
 		}
 	}
 	if err := b.syncSheets(p, &book, bookPath, ids); err != nil {
+		return nil, err
+	}
+	if err := b.writeModel(p); err != nil {
 		return nil, err
 	}
 	if err := b.writeExternal(p, &book, bookPath); err != nil {

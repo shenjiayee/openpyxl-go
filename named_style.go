@@ -6,6 +6,11 @@ import (
 )
 
 type gradientXML struct {
+	Type   string    `xml:"type,attr,omitempty"`
+	Left   float64   `xml:"left,attr,omitempty"`
+	Right  float64   `xml:"right,attr,omitempty"`
+	Top    float64   `xml:"top,attr,omitempty"`
+	Bottom float64   `xml:"bottom,attr,omitempty"`
 	Degree float64   `xml:"degree,attr"`
 	Stops  []stopXML `xml:"stop"`
 }

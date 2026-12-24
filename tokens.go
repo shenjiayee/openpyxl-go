@@ -54,6 +54,10 @@ func TokenizeFormula(formula string) ([]FormulaToken, error) {
 			}
 			depth := 1
 			for i < len(formula) && depth > 0 {
+				if c == '[' && formula[i] == '\'' && i+1 < len(formula) {
+					i += 2
+					continue
+				}
 				if formula[i] == close {
 					if close != ']' && i+1 < len(formula) && formula[i+1] == close {
 						i += 2

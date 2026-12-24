@@ -33,11 +33,18 @@ def normalize(cell):
 
 def check_parts(path, target):
     with ZipFile(path) as before, ZipFile(target) as after:
+        # An edit can invalidate the calculation chain. Every other original part must survive.
+        # 编辑可能使计算链失效，其余原有部件均须保留。
+        missing = set(before.namelist()) - set(after.namelist())
+        assert not [n for n in missing if not n.endswith("/") and n != "xl/calcChain.xml"], missing
         for name in before.namelist():
             if name.endswith("/"):
                 continue
             if name.startswith(("xl/charts/", "xl/drawings/", "xl/media/",
-                                "xl/tables/", "xl/pivotTables/", "xl/pivotCache/")):
+                                "xl/tables/", "xl/pivotTables/", "xl/pivotCache/",
+                                "xl/externalLinks/", "xl/slicers/", "xl/slicerCaches/",
+                                "xl/threadedComments/", "xl/persons/", "xl/model/",
+                                "xl/embeddings/", "customXml/", "xl/vbaProject.bin")):
                 assert before.read(name) == after.read(name), name
             if not name.startswith("xl/worksheets/") or not name.endswith(".xml"):
                 continue

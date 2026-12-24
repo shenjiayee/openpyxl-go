@@ -34,6 +34,14 @@ func (b *Workbook) RenameSheet(old, name string) error {
 	if err := b.checkName(name, s); err != nil {
 		return err
 	}
+	for _, sh := range b.sheets {
+		for key, opts := range sh.extras.pivotOptions {
+			if strings.EqualFold(opts.SourceSheet, s.name) {
+				opts.SourceSheet = name
+				sh.extras.pivotOptions[key] = opts
+			}
+		}
+	}
 	b.replaceSheetRefs(s.name, name)
 	s.name = name
 	return nil
@@ -114,7 +122,27 @@ func (b *Workbook) CopySheet(source, name string) (*Worksheet, error) {
 
 func quoteSheet(name string) string { return "'" + strings.ReplaceAll(name, "'", "''") + "'" }
 
-var qualifiedRef = regexp.MustCompile(`"(?:[^"]|"")*"|'(?:[^']|'')*'!|[\pL\pN_.]+!`)
+const sheetToken = `(?:'(?:[^']|'')*'|[\pL\pN_.]+)`
+
+var qualifiedRef = regexp.MustCompile(`"(?:[^"]|"")*"|(?:` + sheetToken + `:)?` + sheetToken + `!`)
+var spanPrefix = regexp.MustCompile(`^(?:` + sheetToken + `:` + sheetToken + `|'(?:[^']|'')*:(?:[^']|'')*')!`)
+
+// A sheet span is one qualifier, even when its endpoints resemble cell references.
+// 跨页范围是一个完整限定符，即使端点看起来像单元格引用。
+func sheetSpan(expr string, start int) int {
+	if start > 0 && (isSheetChar(expr[start-1]) || expr[start-1] == '!') {
+		return 0
+	}
+	if !isSheetChar(expr[start]) && expr[start] != '\'' {
+		return 0
+	}
+	return len(spanPrefix.FindString(expr[start:]))
+}
+func spanNames(prefix string) (string, string) {
+	unquote := func(s string) string { return strings.ReplaceAll(strings.Trim(s, "'"), "''", "'") }
+	a, b, _ := strings.Cut(prefix, ":")
+	return unquote(a), unquote(b)
+}
 
 func rewriteRefs(text, from, to string) string {
 	var out strings.Builder
@@ -130,14 +158,37 @@ func rewriteRefs(text, from, to string) string {
 			continue
 		}
 		prefix := token[:len(token)-1]
-		if !strings.EqualFold(prefix, from) && !strings.EqualFold(prefix, quoteSheet(from)) {
+		// In S!A1:S!B2 the colon separates two qualified cells.
+		// S!A1:S!B2 的冒号分隔两个带工作表名的单元格。
+		if start > 0 && text[start-1] == '!' && token[0] != '\'' {
+			if k := strings.IndexByte(prefix, ':'); k >= 0 {
+				start += k + 1
+				prefix = prefix[k+1:]
+			}
+		}
+		replacement := to
+		if strings.Contains(prefix, ":") {
+			if strings.Contains(prefix, "[") {
+				continue
+			}
+			a, b := spanNames(prefix)
+			switch {
+			case strings.EqualFold(a, from):
+				a = to
+			case strings.EqualFold(b, from):
+				b = to
+			default:
+				continue
+			}
+			replacement = a + ":" + b
+		} else if !strings.EqualFold(prefix, from) && !strings.EqualFold(prefix, quoteSheet(from)) {
 			continue
 		}
 		out.WriteString(text[end:start])
 		if to == "" {
 			out.WriteString("#REF!")
 		} else {
-			out.WriteString(quoteSheet(to))
+			out.WriteString(quoteSheet(replacement))
 			out.WriteByte('!')
 		}
 		end = stop
@@ -188,7 +239,16 @@ func (b *Workbook) replaceSheetRefs(from, to string) {
 			r := &s.extras.rules[i]
 			r.Formula = rewriteRefs(r.Formula, from, to)
 		}
+		if s.extras.sparkXML != "" {
+			s.extras.sparkXML = updateChartRefs(s.extras.sparkXML, from, to)
+		}
 		if raw := b.source[s.file]; raw != "" {
+			if strings.Contains(raw, "sparklineGroup") {
+				if doc, err := splitXML(raw); err == nil && doc.get("extLst") != "" {
+					doc.put("extLst", updateChartRefs(doc.get("extLst"), from, to))
+					raw = doc.String()
+				}
+			}
 			b.source[s.file] = rewriteFormulaXML(ruleRef, raw, from, to)
 		}
 		for i := range s.extras.drawings {

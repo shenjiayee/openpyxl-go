@@ -34,12 +34,21 @@ type PivotMeasure struct {
 // Rows 为 nil 且显式指定 Columns 时，其余维度字段作为行字段。未放入 Rows 或 Columns 的维度字段保存在缓存中但不显示。
 // 每个字段可选用 Filters 或 Include，后者支持多个标签。
 type PivotOptions struct {
-	Include   map[string][]string
-	Aggregate string
-	Filters   map[string]string
-	Rows      []string
-	Columns   []string
-	Measures  []PivotMeasure
+	// SourceSheet selects another worksheet in this workbook. Empty uses the destination sheet.
+	// SourceSheet 指定同一工作簿内的数据源工作表，留空使用目标工作表。
+	SourceSheet string
+	// ColumnSubtotals adds a subtotal after each nested column group.
+	// ColumnSubtotals 在每个嵌套列组之后添加小计。
+	ColumnSubtotals bool
+	// RowSubtotals adds a subtotal after each nested row group.
+	// RowSubtotals 在各层行组末尾添加小计。
+	RowSubtotals bool
+	Include      map[string][]string
+	Aggregate    string
+	Filters      map[string]string
+	Rows         []string
+	Columns      []string
+	Measures     []PivotMeasure
 }
 
 func (o PivotOptions) hidden(field, label string) bool {
@@ -133,11 +142,12 @@ func (a accumulator) result(op string) float64 {
 }
 
 // HasDataModel reports whether the package contains Power Pivot model parts.
-// Such parts are preserved during edits and saving but are not created or
-// modified by this package.
 // HasDataModel 返回工作簿包中是否包含 Power Pivot 数据模型部件。
-// 这些部件在编辑和另存时会保留，但本包不会创建或修改它们。
+
 func (b *Workbook) HasDataModel() bool {
+	if b.modelData != "" {
+		return true
+	}
 	for name := range b.source {
 		if strings.HasPrefix(name, "xl/model/") {
 			return true
@@ -168,6 +178,9 @@ func clonePivotOptions(opts PivotOptions) PivotOptions {
 	out := opts
 	out.Filters = maps.Clone(opts.Filters)
 	out.Include = maps.Clone(opts.Include)
+	for field, labels := range out.Include {
+		out.Include[field] = slices.Clone(labels)
+	}
 	if opts.Rows != nil {
 		out.Rows = append([]string{}, opts.Rows...)
 	}
@@ -189,6 +202,15 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 	if !validOption(opts.Aggregate, aggregates) {
 		return pivotData{}, fmt.Errorf("invalid pivot aggregate")
 	}
+	src := s
+	if opts.SourceSheet != "" && !strings.EqualFold(opts.SourceSheet, s.name) {
+		var err error
+		src, err = s.book.Sheet(opts.SourceSheet)
+		if err != nil || src.chartOnly {
+			return pivotData{}, fmt.Errorf("invalid pivot source sheet %q", opts.SourceSheet)
+		}
+	}
+	opts.SourceSheet = src.name
 	data := pivotData{opt: opts}
 	area, err := parseRegion(v.Source)
 	if err != nil || area.last.row <= area.first.row || area.last.col <= area.first.col {
@@ -205,7 +227,7 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 	headerIdx := map[string]int{}
 	for i := 0; i < nFields; i++ {
 		p := position{area.first.row, area.first.col + i}
-		c := s.cells[p]
+		c := src.cells[p]
 		title, ok := c.Value.(string)
 		if !ok || c.DataType != "s" || title == "" {
 			return data, fmt.Errorf("expected unique text headers")
@@ -267,7 +289,7 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 	for row := area.first.row + 1; row <= area.last.row; row++ {
 		vals := make([]any, nFields)
 		for j := 0; j < nFields; j++ {
-			c := s.cells[position{row, area.first.col + j}]
+			c := src.cells[position{row, area.first.col + j}]
 			if data.isMeasure[j] {
 				num, ok := c.Value.(float64)
 				if !ok || !finite(num) {
@@ -449,13 +471,18 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 		return b.String()
 	}
 	type rowGroup struct {
-		idx    []int
-		cells  map[string][]accumulator
-		totals []accumulator
+		idx   []int
+		cells map[string][]accumulator
 	}
 	rowGroups := map[string]*rowGroup{}
 	colGroups := map[string][]int{}
 	colTotals := map[string][]accumulator{}
+	if opts.RowSubtotals && len(rows) < 2 {
+		return data, fmt.Errorf("row subtotals require two or more row fields")
+	}
+	if opts.ColumnSubtotals && len(cols) < 2 {
+		return data, fmt.Errorf("subtotals need at least two column fields")
+	}
 	for _, rd := range rowsData {
 		includeRow := true
 		for j := 0; j < nFields; j++ {
@@ -475,26 +502,42 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 		for i, f := range cols {
 			ck[i] = rd.labelIdx[f]
 		}
-		rks, cks := keyString(rk), keyString(ck)
-		group := rowGroups[rks]
-		if group == nil {
-			group = &rowGroup{idx: rk, cells: map[string][]accumulator{}, totals: make([]accumulator, len(measures))}
-			rowGroups[rks] = group
+		startDepth := len(rk)
+		if opts.RowSubtotals {
+			startDepth = 1
 		}
-		if _, ok := colGroups[cks]; !ok {
-			colGroups[cks] = ck
-			colTotals[cks] = make([]accumulator, len(measures))
-		}
-		acc := group.cells[cks]
-		if acc == nil {
-			acc = make([]accumulator, len(measures))
-			group.cells[cks] = acc
-		}
-		for mi, m := range measures {
-			num := rd.numbers[m.field]
-			acc[mi].add(num)
-			group.totals[mi].add(num)
-			colTotals[cks][mi].add(num)
+		for rowDepth := startDepth; rowDepth <= len(rk); rowDepth++ {
+			rks := keyString(rk[:rowDepth])
+			group := rowGroups[rks]
+			if group == nil {
+				group = &rowGroup{idx: rk[:rowDepth], cells: map[string][]accumulator{}}
+				rowGroups[rks] = group
+			}
+			// Aggregate original observations for every prefix, including weighted means.
+			// 各层小计直接汇总原始记录，避免对分组均值再次取平均。
+			firstDepth := len(ck)
+			if opts.ColumnSubtotals {
+				firstDepth = 1
+			}
+			for depth := firstDepth; depth <= len(ck); depth++ {
+				cks := keyString(ck[:depth])
+				if _, ok := colGroups[cks]; !ok {
+					colGroups[cks] = ck[:depth]
+					colTotals[cks] = make([]accumulator, len(measures))
+				}
+				acc := group.cells[cks]
+				if acc == nil {
+					acc = make([]accumulator, len(measures))
+					group.cells[cks] = acc
+				}
+				for mi, m := range measures {
+					num := rd.numbers[m.field]
+					acc[mi].add(num)
+					if rowDepth == len(rk) {
+						colTotals[cks][mi].add(num)
+					}
+				}
+			}
 		}
 	}
 	if len(rowGroups) == 0 {
@@ -508,12 +551,21 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 	for key, group := range rowGroups {
 		rowList = append(rowList, keyEntry{key, group.idx})
 	}
-	sort.Slice(rowList, func(i, j int) bool { return compareIndex(rowList[i].idx, rowList[j].idx) < 0 })
+	before := func(a, b []int) bool {
+		n := min(len(a), len(b))
+		if cmp := compareIndex(a[:n], b[:n]); cmp != 0 {
+			return cmp < 0
+		}
+		return len(a) > len(b)
+	}
+	sort.Slice(rowList, func(i, j int) bool { return before(rowList[i].idx, rowList[j].idx) })
 	colList := make([]keyEntry, 0, len(colGroups))
 	for key, idx := range colGroups {
 		colList = append(colList, keyEntry{key, idx})
 	}
-	sort.Slice(colList, func(i, j int) bool { return compareIndex(colList[i].idx, colList[j].idx) < 0 })
+	sort.Slice(colList, func(i, j int) bool {
+		return before(colList[i].idx, colList[j].idx)
+	})
 	for _, entry := range rowList {
 		data.rowKeys = append(data.rowKeys, entry.idx)
 	}
@@ -538,11 +590,15 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 	}
 	if C > 0 {
 		for gi, entry := range colList {
-			parts := make([]string, len(cols))
-			for i, f := range cols {
+			parts := make([]string, len(entry.idx))
+			for i, f := range cols[:len(entry.idx)] {
 				parts[i] = data.shared[f][entry.idx[i]]
 			}
-			add(0, R+gi*M, Cell{"s", strings.Join(parts, " / ")})
+			caption := strings.Join(parts, " / ")
+			if len(entry.idx) < len(cols) {
+				caption += " Total"
+			}
+			add(0, R+gi*M, Cell{"s", caption})
 		}
 		for gi := range colList {
 			for mi, m := range measures {
@@ -556,8 +612,12 @@ func (s *Worksheet) pivotData(v PivotTable) (pivotData, error) {
 	}
 	for ri, entry := range rowList {
 		row := headerRows + ri
-		for i, f := range rows {
-			add(row, i, Cell{"s", data.shared[f][entry.idx[i]]})
+		for i, f := range rows[:len(entry.idx)] {
+			label := data.shared[f][entry.idx[i]]
+			if len(entry.idx) < R && i == len(entry.idx)-1 {
+				label += " Total"
+			}
+			add(row, i, Cell{"s", label})
 		}
 		group := rowGroups[entry.key]
 		for gi, col := range colList {
@@ -727,7 +787,14 @@ func (s *Worksheet) writePivots(p parts, bookFile string, book *document, file s
 			} else if fieldIn(data.colFields, col) {
 				axis = ` axis="axisCol"`
 			}
-			fmt.Fprintf(&fields, `<pivotField%s showAll="0" compact="0" outline="0" defaultSubtotal="0"><items count="%d">%s</items></pivotField>`, axis, len(values), items.String())
+			subtotal := data.opt.ColumnSubtotals && fieldIn(data.colFields, col) && data.colFields[len(data.colFields)-1] != col
+			subtotal = subtotal || data.opt.RowSubtotals && fieldIn(data.rowFields, col) && data.rowFields[len(data.rowFields)-1] != col
+			count := len(values)
+			if subtotal {
+				count++
+				items.WriteString(`<item t="default"/>`)
+			}
+			fmt.Fprintf(&fields, `<pivotField%s showAll="0" compact="0" outline="0" defaultSubtotal="%t"><items count="%d">%s</items></pivotField>`, axis, subtotal, count, items.String())
 		}
 		for _, f := range data.rowFields {
 			fmt.Fprintf(&rowAxes, `<field x="%d"/>`, f)
@@ -737,7 +804,11 @@ func (s *Worksheet) writePivots(p parts, bookFile string, book *document, file s
 		}
 		var rowItems strings.Builder
 		for _, key := range data.rowKeys {
-			rowItems.WriteString("<i>")
+			if len(key) < len(data.rowFields) {
+				rowItems.WriteString(`<i t="default">`)
+			} else {
+				rowItems.WriteString("<i>")
+			}
 			for _, x := range key {
 				fmt.Fprintf(&rowItems, `<x v="%d"/>`, x)
 			}
@@ -750,7 +821,11 @@ func (s *Worksheet) writePivots(p parts, bookFile string, book *document, file s
 			colItems.WriteString(`<i t="data"><x/></i>`)
 		} else {
 			for _, key := range data.colKeys {
-				colItems.WriteString("<i>")
+				if len(key) < len(data.colFields) {
+					colItems.WriteString(`<i t="default">`)
+				} else {
+					colItems.WriteString("<i>")
+				}
 				for _, x := range key {
 					fmt.Fprintf(&colItems, `<x v="%d"/>`, x)
 				}
@@ -770,7 +845,7 @@ func (s *Worksheet) writePivots(p parts, bookFile string, book *document, file s
 			colPart = fmt.Sprintf(`<colFields count="%d">%s</colFields>`, len(data.colFields), colAxes.String())
 		}
 		p[records] = fmt.Sprintf(`<pivotCacheRecords xmlns="%s" count="%d">%s</pivotCacheRecords>`, mainNS, data.recordNum, data.records)
-		p[cache] = fmt.Sprintf(`<pivotCacheDefinition xmlns="%s" xmlns:r="%s" r:id="%s" refreshOnLoad="1" recordCount="%d"><cacheSource type="worksheet"><worksheetSource ref="%s" sheet="%s"/></cacheSource><cacheFields count="%d">%s</cacheFields></pivotCacheDefinition>`, mainNS, relNS, recordsRef, data.recordNum, escape(v.Source), escape(s.name), len(data.headers), cacheFields.String())
+		p[cache] = fmt.Sprintf(`<pivotCacheDefinition xmlns="%s" xmlns:r="%s" r:id="%s" refreshOnLoad="1" recordCount="%d"><cacheSource type="worksheet"><worksheetSource ref="%s" sheet="%s"/></cacheSource><cacheFields count="%d">%s</cacheFields></pivotCacheDefinition>`, mainNS, relNS, recordsRef, data.recordNum, escape(v.Source), escape(data.opt.SourceSheet), len(data.headers), cacheFields.String())
 		last := position{data.first.row + data.height - 1, data.first.col + data.width - 1}
 		headerRows := 1
 		if len(data.colFields) > 0 {

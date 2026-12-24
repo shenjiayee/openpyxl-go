@@ -28,6 +28,10 @@ type drawing struct {
 // ChartSeries 引用当前工作表中的一列数值。
 type ChartSeries struct{ Name, Values, Type string }
 type Chart struct {
+	// SecondarySeries lists zero-based series indices assigned to the right value axis.
+	// SecondarySeries 指定使用右侧数值轴的系列索引，从零开始。
+	SecondarySeries                        []int
+	SecondaryAxisTitle                     string
 	BubbleSizes                            []string
 	XAxisTitle, YAxisTitle, LegendPosition string
 	ShowValues                             bool
@@ -76,14 +80,28 @@ func (s *Worksheet) AddChart(ref string, c Chart) error {
 	if c.Height == 0 {
 		c.Height = 360
 	}
-	groups := map[string][]string{}
-	var kinds []string
+	type plotGroup struct {
+		kind      string
+		secondary bool
+	}
+	groups := map[plotGroup][]string{}
+	var kinds []plotGroup
 	series := append([]ChartSeries(nil), c.Series...)
 	if c.Values != "" {
 		series = append([]ChartSeries{{Values: c.Values}}, series...)
 	}
 	if len(series) == 0 || len(series) > 255 {
 		return fmt.Errorf("chart needs 1-255 series")
+	}
+	secondary := map[int]bool{}
+	for _, idx := range c.SecondarySeries {
+		if idx < 0 || idx >= len(series) || secondary[idx] || !validOption(c.Type, "column line area") {
+			return fmt.Errorf("invalid secondary series %d", idx)
+		}
+		secondary[idx] = true
+	}
+	if len(secondary) == len(series) || !validText(c.SecondaryAxisTitle) || len(secondary) == 0 && c.SecondaryAxisTitle != "" {
+		return fmt.Errorf("invalid secondary axis configuration")
 	}
 	base := strings.TrimSuffix(c.Type, "3D")
 	depth := base != c.Type || base == "surface"
@@ -121,8 +139,9 @@ func (s *Worksheet) AddChart(ref string, c Chart) error {
 		if n != m {
 			return fmt.Errorf("series length mismatch")
 		}
-		if len(groups[kind]) == 0 {
-			kinds = append(kinds, kind)
+		key := plotGroup{kind, secondary[i]}
+		if len(groups[key]) == 0 {
+			kinds = append(kinds, key)
 		}
 		item := fmt.Sprintf(`<ser><idx val="%d"/><order val="%d"/>`, i, i)
 		if v.Name != "" {
@@ -140,7 +159,7 @@ func (s *Worksheet) AddChart(ref string, c Chart) error {
 		} else {
 			item += "<cat><strRef><f>" + categories + "</f></strRef></cat><val><numRef><f>" + values + "</f></numRef></val>"
 		}
-		groups[kind] = append(groups[kind], item+"</ser>")
+		groups[key] = append(groups[key], item+"</ser>")
 	}
 	title := chartTitle(c.Title)
 	view := ""
@@ -173,7 +192,15 @@ func (s *Worksheet) AddChart(ref string, c Chart) error {
 		axes = strings.ReplaceAll(axes, "catAx", "valAx")
 	}
 	var plot strings.Builder
-	for _, kind := range kinds {
+	if len(secondary) > 0 {
+		axes += `<valAx><axId val="200"/><scaling><orientation val="minMax"/></scaling><axPos val="r"/>` + chartTitle(c.SecondaryAxisTitle) + `<crossAx val="10"/><crosses val="max"/></valAx>`
+	}
+	for _, key := range kinds {
+		kind := key.kind
+		groupIDs := ids
+		if key.secondary {
+			groupIDs = `<axId val="10"/><axId val="200"/>`
+		}
 		tag, settings := kind+"Chart", ""
 		switch strings.TrimSuffix(kind, "3D") {
 		case "ofPie":
@@ -209,7 +236,7 @@ func (s *Worksheet) AddChart(ref string, c Chart) error {
 				suffix += `<upDownBars><gapWidth val="150"/><upBars/><downBars/></upDownBars>`
 			}
 		}
-		fmt.Fprintf(&plot, "<%s>%s%s%s</%s>", tag, settings, strings.Join(groups[kind], ""), suffix+ids, tag)
+		fmt.Fprintf(&plot, "<%s>%s%s%s</%s>", tag, settings, strings.Join(groups[key], ""), suffix+groupIDs, tag)
 	}
 	legend := ""
 	pos := c.LegendPosition

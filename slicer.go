@@ -26,6 +26,10 @@ const (
 // Slicer 描述工作表上的透视表筛选控件。Pivot 指定工作簿中的透视表，Field 指定其源数据的维度字段，
 // Caption 为显示文本，Name 在工作簿内唯一。
 type Slicer struct {
+	Style string
+	// Selected reports active labels in cache order. Set filters through PivotOptions.
+	// Selected 按缓存顺序返回选中标签。通过 PivotOptions 设置筛选条件。
+	Selected                    []string
 	Name, Pivot, Field, Caption string
 	ColumnCount                 int
 }
@@ -37,6 +41,7 @@ type pivotInfoData struct {
 	isMeasure []bool
 	isText    []bool
 	shared    [][]string
+	options   PivotOptions
 }
 
 func (b *Workbook) pivotInfo(name string) (pivotInfoData, error) {
@@ -49,7 +54,7 @@ func (b *Workbook) pivotInfo(name string) (pivotInfoData, error) {
 			if err != nil {
 				return pivotInfoData{}, err
 			}
-			return pivotInfoData{sheet, pt.Name, data.headers, data.isMeasure, data.isText, data.shared}, nil
+			return pivotInfoData{sheet, pt.Name, data.headers, data.isMeasure, data.isText, data.shared, data.opt}, nil
 		}
 	}
 	for _, sheet := range b.sheets {
@@ -115,7 +120,7 @@ func (b *Workbook) pivotInfo(name string) (pivotInfoData, error) {
 					isMeasure[df.Fld] = true
 				}
 			}
-			return pivotInfoData{sheet, attr(b.source[file], "name"), headers, isMeasure, isText, shared}, nil
+			return pivotInfoData{sheet, attr(b.source[file], "name"), headers, isMeasure, isText, shared, PivotOptions{}}, nil
 		}
 	}
 	return pivotInfoData{}, fmt.Errorf("unknown pivot table %q", name)
@@ -192,6 +197,12 @@ func (s *Worksheet) AddSlicer(v Slicer) error {
 	if !validText(v.Caption) || strings.TrimSpace(v.Caption) == "" {
 		return fmt.Errorf("invalid slicer caption")
 	}
+	if !validText(v.Style) || v.Style != "" && strings.TrimSpace(v.Style) == "" {
+		return fmt.Errorf("invalid slicer style")
+	}
+	if len(v.Selected) > 0 {
+		return fmt.Errorf("set slicer selection through PivotOptions.Include")
+	}
 	if v.ColumnCount == 0 {
 		v.ColumnCount = 1
 	}
@@ -232,6 +243,7 @@ func (s *Worksheet) loadedSlicers() ([]Slicer, error) {
 				Name        string `xml:"name,attr"`
 				Cache       string `xml:"cache,attr"`
 				Caption     string `xml:"caption,attr"`
+				Style       string `xml:"style,attr"`
 				ColumnCount int    `xml:"columnCount,attr"`
 			} `xml:"slicer"`
 		}
@@ -242,7 +254,11 @@ func (s *Worksheet) loadedSlicers() ([]Slicer, error) {
 			var cache struct {
 				Name       string `xml:"name,attr"`
 				SourceName string `xml:"sourceName,attr"`
-				Pivots     []struct {
+				Items      []struct {
+					Index    int  `xml:"x,attr"`
+					Selected bool `xml:"s,attr"`
+				} `xml:"data>tabular>items>i"`
+				Pivots []struct {
 					Name string `xml:"name,attr"`
 				} `xml:"pivotTables>pivotTable"`
 			}
@@ -251,7 +267,13 @@ func (s *Worksheet) loadedSlicers() ([]Slicer, error) {
 				if !strings.HasPrefix(file, "xl/slicerCaches/") || !strings.HasSuffix(file, ".xml") {
 					continue
 				}
-				if xml.Unmarshal([]byte(body), &cache) == nil && cache.Name == item.Cache {
+				if attr(body, "name") != item.Cache {
+					continue
+				}
+				if err := xml.Unmarshal([]byte(body), &cache); err != nil {
+					return nil, err
+				}
+				if cache.Name == item.Cache {
 					found = true
 					break
 				}
@@ -263,7 +285,27 @@ func (s *Worksheet) loadedSlicers() ([]Slicer, error) {
 			if len(cache.Pivots) > 0 {
 				pivot = cache.Pivots[0].Name
 			}
-			out = append(out, Slicer{Name: item.Name, Pivot: pivot, Field: cache.SourceName, Caption: item.Caption, ColumnCount: item.ColumnCount})
+			v := Slicer{Name: item.Name, Pivot: pivot, Field: cache.SourceName, Caption: item.Caption, ColumnCount: item.ColumnCount, Style: item.Style}
+			var indices []int
+			for _, entry := range cache.Items {
+				if entry.Selected {
+					indices = append(indices, entry.Index)
+				}
+			}
+			if len(indices) > 0 {
+				info, err := s.book.pivotInfo(pivot)
+				if err != nil {
+					return nil, err
+				}
+				field := slices.Index(info.headers, v.Field)
+				for _, idx := range indices {
+					if field < 0 || idx < 0 || idx >= len(info.shared[field]) {
+						return nil, fmt.Errorf("invalid slicer index %d for %q", idx, v.Field)
+					}
+					v.Selected = append(v.Selected, info.shared[field][idx])
+				}
+			}
+			out = append(out, v)
 		}
 	}
 	return out, nil
@@ -276,7 +318,31 @@ func (s *Worksheet) Slicers() ([]Slicer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, s.extras.slicers...), nil
+	for _, v := range s.extras.slicers {
+		info, err := s.book.pivotInfo(v.Pivot)
+		if err != nil {
+			return nil, err
+		}
+		field := slices.Index(info.headers, v.Field)
+		if field < 0 {
+			return nil, fmt.Errorf("unknown slicer field %q", v.Field)
+		}
+		for _, label := range info.shared[field] {
+			if active, selected := info.selection(v.Field, label); active && selected {
+				v.Selected = append(v.Selected, label)
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// Derive both pivot visibility and slicer state from the same filter.
+// 透视表可见项与切片器选中状态共用同一份筛选条件。
+func (info pivotInfoData) selection(field, label string) (active, selected bool) {
+	_, single := info.options.Filters[field]
+	_, multiple := info.options.Include[field]
+	return single || multiple, !info.options.hidden(field, label)
 }
 
 // DeleteSlicer removes a pending or loaded slicer and prunes its exclusive
@@ -580,13 +646,21 @@ func (s *Worksheet) writeSlicers(p parts, bookPath string, book *document, file 
 		}
 		labels := info.shared[fieldIdx]
 		var items strings.Builder
-		for i := range labels {
-			fmt.Fprintf(&items, `<i x="%d"/>`, i)
+		for i, label := range labels {
+			if active, selected := info.selection(v.Field, label); active {
+				fmt.Fprintf(&items, `<i x="%d" s="%t"/>`, i, selected)
+			} else {
+				fmt.Fprintf(&items, `<i x="%d"/>`, i)
+			}
 		}
 		p[cachePart] = fmt.Sprintf(`<slicerCacheDefinition xmlns="%s" name="%s" sourceName="%s"><pivotTables><pivotTable tabId="%d" name="%s"/></pivotTables><data><tabular><items count="%d">%s</items></tabular></data></slicerCacheDefinition>`,
 			slicerNS, escape(v.Name), escape(info.headers[fieldIdx]), tabID, escape(info.name), len(labels), items.String())
-		p[slicerPart] = fmt.Sprintf(`<slicers xmlns="%s" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" xmlns:x="%s"><slicer name="%s" cache="%s" caption="%s" columnCount="%d" showCaption="1"/></slicers>`,
-			slicerNS, slicerNS, escape(v.Name), escape(v.Name), escape(v.Caption), v.ColumnCount)
+		style := ""
+		if v.Style != "" {
+			style = ` style="` + escape(v.Style) + `"`
+		}
+		p[slicerPart] = fmt.Sprintf(`<slicers xmlns="%s" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" xmlns:x="%s"><slicer name="%s" cache="%s" caption="%s" columnCount="%d" showCaption="1"%s/></slicers>`,
+			slicerNS, slicerNS, escape(v.Name), escape(v.Name), escape(v.Caption), v.ColumnCount, style)
 	}
 	return nil
 }

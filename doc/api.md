@@ -72,7 +72,7 @@ func export(dst io.Writer) error {
 
 | 接口 | 设置 |
 | --- | --- |
-| `Style(ref)`、`SetStyle(ref, style)` | 读取并替换整套 `Style`。可设置字体、数字格式、对齐、填充、渐变、边框和保护。颜色使用 RRGGBB、AARRGGBB、`theme:4` 主题索引或 `indexed:4` 索引色。渐变用 `FillColor`、`GradientEnd`、`GradientAngle`，或 `GradientStops` 指定多段及任意位置色标。`Pattern` 设置图案填充类型，`BackgroundColor` 设置图案背景色。字体支持 `VertAlign`（上/下标）、`FontFamily`、`FontCharset`；对齐支持 `TextRotation`、`ShrinkToFit`、`Indent`。边框使用 `Border`。 |
+| `Style(ref)`、`SetStyle(ref, style)` | 读取并替换整套 `Style`。可设置字体、数字格式、对齐、填充、渐变、边框和保护。颜色使用 RRGGBB、AARRGGBB、`theme:4` 主题索引或 `indexed:4` 索引色。颜色可追加 -1 到 1 的明暗值，例如 `theme:4@-0.25`。字体轮廓和阴影分别使用 `Outline` 和 `Shadow`。路径渐变设置 `GradientPath: true`，四边偏移 `GradientLeft`、`GradientRight`、`GradientTop`、`GradientBottom` 各取 0 到 1，角度须为零。渐变用 `FillColor`、`GradientEnd`、`GradientAngle`，或 `GradientStops` 指定多段及任意位置色标。`Pattern` 设置图案填充类型，`BackgroundColor` 设置图案背景色。字体支持 `VertAlign`（上/下标）、`FontFamily`、`FontCharset`；对齐支持 `TextRotation`、`ShrinkToFit`、`Indent`。边框使用 `Border`。 |
 | `AddNamedStyle(name, style)`、`NamedStyles()`、`SetNamedStyle(ref, name)` | 在工作簿中注册和查询命名样式，在工作表中应用。 |
 | `SetRichText(ref, runs...)`、`RichText(ref)` | 写入或读取 `TextRun`。普通 `Cell` 仍返回拼接的文本。 |
 | `SetComment`、`Comment` | 写入和读取传统批注，包含作者与文本。 |
@@ -91,14 +91,65 @@ func export(dst io.Writer) error {
 - `ConditionalFormats()` 按文档顺序列出标准条件格式的区域、类型、优先级和规则 XML。`ClearConditionalFormatting(ref)` 清除完整区域匹配的所有规则，忽略大小写和绝对引用符号，保留仅部分重叠的区域。Go 写入时不会自动执行规则。
 - `AddColorScale`、`AddFormulaRule` 接受 `ColorScale` 和 `FormulaRule`。`AddDataBar(ref, color)`、`AddIconSet(ref, "3Arrows")`、`AddDuplicateRule(ref, color)`、`AddRankRule(ref, color, rank, bottom)` 分别设置数据条、图标、重复值和排名。
 - `AddChart(anchor, Chart{...})` 支持 column、bar、line、area、pie、doughnut、scatter、radar，以及 column3D、bar3D、line3D、area3D、pie3D、surface、surface3D、stock、bubble、ofPie。气泡图使用 `BubbleSizes` 为每个系列指定等长的大小区域。多系列用 `[]ChartSeries` 指定名称和数值区域。柱形、面积和折线可以组合。类别和数值必须是同一数据表中等长的单列范围。
-- `SetChartTitle(index, title)` 单独修改图表标题。`SetChartAxis(index, "x"|"y"|"z", ChartAxis{...})` 替换类别/首个数值轴、数值轴或系列轴的标题、数字格式、`Min`/`Max`（`nil` 表示自动）、主次单位、对数底、主网格线和 `Hidden`。`SetChartSeriesName`、`SetChartSeriesColor`、`SetChartSeriesLabels`、`SetChartSeriesMarker`、`SetChartSeriesSmooth` 按 `idx` 修改单个系列；颜色使用 RRGGBB 或 AARRGGBB，标记和信号平滑仅适用于折线、散点、雷达等对应图表类型。
+- `SetChartTitle(index, title)` 单独修改图表标题。`SetChartAxis(index, "x"|"y"|"y2"|"z", ChartAxis{...})` 替换类别/首个数值轴、数值轴、次值轴或系列轴的标题、数字格式、`Min`/`Max`（`nil` 表示自动）、主次单位、对数底、主网格线和 `Hidden`。`SetChartSeriesName`、`SetChartSeriesColor`、`SetChartSeriesLabels`、`SetChartSeriesMarker`、`SetChartSeriesSmooth` 按 `idx` 修改单个系列；颜色使用 RRGGBB 或 AARRGGBB，标记和信号平滑仅适用于折线、散点、雷达等对应图表类型。
 - `AddImage(anchor, data)` 嵌入 PNG 或 JPEG。`Objects()` 返回 `EmbeddedObject`，可读取类型、锚点、名称、像素宽高、图表 XML 和图片原始字节。`SetObjectAnchor(index, ref)`、`SetObjectSize(index, width, height)`、`SetObjectName(index, name)` 修改单单元格锚点或绝对锚点对象的绘图属性；双单元格锚点不支持移动或缩放。`DeleteObject(index)`、`ReplaceImage(index, anchor, data)`、`ReplaceChart(index, anchor, chart)` 使用 `Objects()` 的零基索引。替换后的对象排到绘图顺序末尾，连续编辑时需重新确认索引。这些单元格相关操作仅适用于普通工作表，图表页使用绝对锚点且无网格。
 - `DeleteComment(ref)` 和 `DeleteHyperlink(ref)` 删除指定单元格的传统批注和链接，保留单元格值。
 - `AddPivotTable(PivotTable{...})` 根据相邻的文本列与数字列分组求和，默认以最后一列为数值字段、其余文本列为行字段。`AddPivotWithOptions` 使用 `PivotOptions` 指定 sum、count、average、min、max、countNums、product、var、varp、stdDev、stdDevp。`Rows` 和 `Columns` 选择文本维度字段并决定行/列布局；两者均为 nil 时所有文本维度作为行字段，显式 `Columns` 而 `Rows` 为 nil 时其余文本维度作为行字段。`Measures`（`[]PivotMeasure`）可列出一个或多个数值字段及其聚合方式和显示名称，同一字段可多次出现。未选作度量值的数值列仍保存在缓存中，但不能用作行、列或筛选字段。`Filters` 为每个字段匹配一个标签，`Include` 可匹配多个标签。带列字段的输出使用两行表头，行字段与列字段组合交叉处无数据时留空。`PivotTables()` 返回 `PivotInfo`。`DeletePivotTable(name)` 删除透视表定义并清理独占缓存，保留已写入的结果单元格。已载入文件中的原有透视表需在 Excel 中刷新。
-- `AddSlicer(Slicer{...})` 在工作表上添加绑定透视表维度字段的切片器，`Name` 默认 `Slicer_<字段>`，`Caption` 默认字段名，`ColumnCount` 默认 1。`Slicers()` 返回已载入和待写入的切片器，`DeleteSlicer(name)` 删除切片器并清理其独占的切片器部件和缓存。`HasDataModel()` 检测包中是否包含 Power Pivot 数据模型部件；这些部件在编辑和另存时原样保留，不能通过本包创建或修改。
+- `AddSlicer(Slicer{...})` 在工作表上添加绑定透视表维度字段的切片器，`Name` 默认 `Slicer_<字段>`，`Caption` 默认字段名，`ColumnCount` 默认 1。`Style` 引用样式名，例如 `SlicerStyleLight2`。新建透视表时通过 `PivotOptions.Include` 指定多选标签，绑定切片器会沿用同一筛选条件。`Selected` 是查询结果，添加切片器时应留空。`Slicers()` 返回已载入和待写入的切片器，`DeleteSlicer(name)` 删除切片器并清理其独占的切片器部件和缓存。`HasDataModel()` 检测包中是否包含 Power Pivot 数据模型部件；默认保留这些部件。模型导出要求见下文。
 
 ## 文档属性与保护
 
 `Properties()`、`SetProperties` 读取或替换核心文档属性。`CustomProperties()`、`SetCustomProperty` 处理文本、32 位整数、布尔、有限浮点数和时间。
 
 `ProtectStructure`、`UnprotectStructure` 设置或清除工作簿结构保护。`Protect`、`Unprotect` 设置或清除工作表编辑限制。`Style.Unlocked` 和 `Style.FormulaHidden` 控制受保护工作表内的单元格行为。传统编辑保护不加密文件。宏仅按原始部件保留，不创建或执行 VBA。
+
+## 图表布局、透视表与切片器
+
+- 柱形、折线和面积图可用 `Chart.SecondarySeries: []int{1}` 将第二个系列放到右侧坐标轴，`SecondaryAxisTitle` 设置标题。若提供 `Values`，它占用索引 0。至少保留一个主轴系列。
+- `SetChartLayout(index, x, y, width, height)` 使用相对于整个图表的比例，矩形须落在 0 到 1 之间。`SetChartSeriesData(index, series, sheet, categories, values, sizes)` 替换等长单列数据源，气泡图传入大小区域，其他图表将 sizes 设为 `""`。
+- `PivotOptions.ColumnSubtotals` 要求至少两个列字段。小计按各层原始记录聚合。`PivotLayout(name)` 读取行列、度量和筛选配置，`SetPivotLayout(name, opts)` 在原位置重建同页或跨工作表的区域型透视表及关联切片器。重建只保留公开模型可表达的配置，复杂外部缓存和第三方布局扩展可能丢失。
+- `AddSlicerStyle(name, bodyFill, headerFill, font)` 在工作簿中注册主体和标题填充色、字体色。将样式名传给 `Slicer.Style`。`SetSlicerSelection(name, labels)` 在切片器所在页调用，按关联透视表的筛选条件重建输出。传入 nil 清除筛选。
+
+## 引用和 Office 扩展
+
+- `RenameTableColumn(table, oldName, newName)` 更新表头及匹配的单元格结构化引用。`SetExternalLink(index, target)` 使用从 1 开始的外部工作簿编号。外部表格增删行列后，调用 `ShiftExternalReferences(1, "Sales", "row", 2, 3)` 更新本工作簿中的引用。行列类型为 `row` 或 `column`，正数插入，负数删除。调用方负责提供实际变动，库不会打开外部文件。
+- `SetSparkline(Sparkline{Cell:"E2", Formula:"'Sales'!B2:D2", Type:"line"})` 设置迷你图，类型可选 line、column、stacked。用 `Sparklines()` 和 `DeleteSparkline(cell)` 查询和删除。
+- `AddThreadComment(cell, author, text, parentID)` 返回评论 ID。发起讨论时 parentID 为空，回复时传同一单元格的根评论 ID。用 `ThreadComments()` 查询，`EditThreadComment(id, text)` 编辑纯文本，`DeleteThreadComment(id)` 删除。删除根评论会同时删除回复。含提及位置的文本暂不支持修改。
+
+## Power Pivot
+
+`DataModel()` 读取模型二进制副本，`SetDataModel(payload)` 写入完整的 MS-XLDM 载荷。原始部件接口不检查二进制内容或生成配套的连接定义。
+
+`SaveWithExcelModel(ctx, filename, plan)` 适用于装有 Power Pivot 的 Windows 桌面 Excel 和可信的无宏 XLSX 工作簿。它通过 PowerShell 和 Excel COM 处理临时副本。目标须为新文件，输出目录须支持硬链接。**桌面 Excel 集成未测试**。当前环境仅完成脚本语法、参数和取消路径检查。
+
+```go
+plan := openpyxl.ModelPlan{
+    Tables: []string{"SalesTable"},
+    Measures: []openpyxl.ModelMeasure{
+        {Table: "SalesTable", Name: "TotalSales", Formula: "=SUM(SalesTable[Sales])"},
+    },
+}
+err := book.SaveWithExcelModel(ctx, "sales-model.xlsx", plan)
+```
+
+`Tables` 填写工作簿内待加入模型的 Excel 表格名称。已有模型表只需在度量或关系中引用。`Relationships` 按外键表、外键列、主键表、主键列指定关联。已有同表同名度量会更新公式。
+
+## 跨页透视表与外部快照
+
+`PivotOptions.SourceSheet` 指向同一工作簿内的工作表，留空使用输出页。`RowSubtotals` 与 `ColumnSubtotals` 分别要求至少两层行字段或列字段。小计直接使用原始记录聚合，避免重复计入下级小计。
+
+```go
+opts := openpyxl.PivotOptions{
+    SourceSheet: "Sales",
+    Rows: []string{"Region", "Quarter"},
+    RowSubtotals: true,
+    Measures: []openpyxl.PivotMeasure{{Field: "Sales", Aggregate: "sum"}},
+}
+err := report.AddPivotWithOptions(openpyxl.PivotTable{
+    Name: "Summary", Source: "A1:D100", Destination: "A1",
+}, opts)
+```
+
+若数据来自其他工作簿，可调用 `report.AddPivotFromWorkbook(pivot, opts, src, "RawData")`。其中 `src` 是已加载的源工作表。方法将指定区域的值复制到目标工作簿新建的隐藏页，保留原坐标并使用该页作为源。隐藏页中的数据会随文件一起交付。导入失败时撤销新页。公式源需用 `ReadOptions{DataOnly: true}` 读取有效的缓存结果。此操作只导入快照，后续刷新以目标文件中的数据为准。
+
+`TranslateFormula` 支持 `Q1:Q4!A2` 和 `'Jan sales:Mar sales'!$B2` 等跨页区间。复制公式时平移相对坐标，重命名工作表时更新匹配的区间端点。只在区间内单页插删行列时，保留跨页共用的地址。

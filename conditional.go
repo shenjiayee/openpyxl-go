@@ -66,6 +66,9 @@ func (t *styleTable) withConditionalFormats() (string, error) {
 		old = buf.String()
 	}
 	d.put("dxfs", fmt.Sprintf(`<dxfs count="%d">%s%s</dxfs>`, t.baseDXF+len(t.dxfs), old, strings.Join(t.dxfs, "")))
+	if err := t.writeSlicerStyles(&d); err != nil {
+		return "", err
+	}
 	d.order("numFmts fonts fills borders cellStyleXfs cellXfs cellStyles dxfs tableStyles colors extLst")
 	return d.String(), nil
 }
@@ -121,11 +124,15 @@ func (s *Worksheet) highlight(ref, fill, kind, attrs string) error {
 
 func colorAttribute(v string) string {
 	c := color(v)
+	tint := ""
+	if c.Tint != 0 {
+		tint = fmt.Sprintf(` tint="%g"`, c.Tint)
+	}
 	if c.Theme != nil {
-		return fmt.Sprintf(`theme="%d"`, *c.Theme)
+		return fmt.Sprintf(`theme="%d"`, *c.Theme) + tint
 	}
 	if c.Indexed != nil {
-		return fmt.Sprintf(`indexed="%d"`, *c.Indexed)
+		return fmt.Sprintf(`indexed="%d"`, *c.Indexed) + tint
 	}
-	return `rgb="` + c.RGB + `"`
+	return `rgb="` + c.RGB + `"` + tint
 }

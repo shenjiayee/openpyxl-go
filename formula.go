@@ -41,6 +41,11 @@ func (f sharedFormula) translate(dst position) (string, error) {
 	dr, dc := dst.row-f.anchor.row, dst.col-f.anchor.col
 	for i := 0; i < len(expr); {
 		start := i
+		if n := sheetSpan(expr, i); n > 0 {
+			out.WriteString(expr[i : i+n])
+			i += n
+			continue
+		}
 		ch := expr[i]
 		i++
 		if ch == '"' || ch == '\'' || ch == '[' {
@@ -50,6 +55,10 @@ func (f sharedFormula) translate(dst position) (string, error) {
 			}
 			depth := 1
 			for i < len(expr) && depth > 0 {
+				if ch == '[' && expr[i] == '\'' && i+1 < len(expr) {
+					i += 2
+					continue
+				}
 				if expr[i] == end {
 					depth--
 				} else if expr[i] == '[' && ch == '[' {

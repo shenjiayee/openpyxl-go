@@ -201,3 +201,18 @@ assert p.name=="Sparse" and p.location.ref=="E1:G5"
 assert s["F3"].value==1 and s["G3"].value is None and s["G4"].value==2 and s["F4"].value is None
 assert len(p.dataFields)==1 and p.dataFields[0].subtotal=="sum"`)
 }
+
+func TestNestedSubtotals(t *testing.T) {
+	b := NewWorkbook()
+	s, err := b.AddSheet("Totals")
+	must(t, err)
+	for _, r := range [][]any{{"Name", "Year", "Period", "Value"}, {"A", "FY1", "Q1", 2}, {"A", "FY1", "Q1", 4}, {"A", "FY1", "Q2", 12}, {"A", "FY2", "Q1", 15}} {
+		must(t, s.Append(r...))
+	}
+	opts := PivotOptions{Rows: []string{"Name"}, Columns: []string{"Year", "Period"}, ColumnSubtotals: true, Aggregate: "average"}
+	must(t, s.AddPivotWithOptions(PivotTable{"Summary", "A1:D5", "F1"}, opts))
+	file := filepath.Join(t.TempDir(), "subtotal.xlsx")
+	must(t, b.Save(file))
+	checkPython(t, file, `assert s["I1"].value=="FY1 Total" and s["I3"].value==6 and s["K3"].value==15
+assert s._pivots[0].pivotFields[1].defaultSubtotal`)
+}

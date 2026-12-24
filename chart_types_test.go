@@ -80,3 +80,28 @@ c,=s._charts
 assert c.title.tx.rich.p[0].r[0].t=="Latest & final" and c.series[0].val.numRef.f.startswith("'A''s data'!")
 `)
 }
+
+func TestSecondaryAxisAndData(t *testing.T) {
+	b, s := pivotBook(t)
+	c := Chart{Type: "column", Categories: "A2:A5", Values: "C2:C5", Series: []ChartSeries{{Type: "line", Values: "D2:D5"}}, SecondarySeries: []int{1}}
+	must(t, s.AddChart("F1", c))
+	must(t, s.SetChartAxis(0, "y2", ChartAxis{Title: "Costs"}))
+	must(t, s.SetChartLayout(0, .1, .1, .75, .7))
+	file := filepath.Join(t.TempDir(), "chart.xlsx")
+	must(t, b.Save(file))
+	b, err := LoadWorkbook(file)
+	must(t, err)
+	s = b.Sheets()[0]
+	must(t, s.SetChartSeriesData(0, 1, "Sales", "B2:B4", "D2:D4", ""))
+	if s.SetChartSeriesData(0, 1, "Sales", "A2:A4", "C2:C5", "") == nil {
+		t.Fatal("length mismatch accepted")
+	}
+	out := filepath.Join(t.TempDir(), "out.xlsx")
+	must(t, b.Save(out))
+	checkPython(t, out, `c=s._charts[0]
+assert c.layout.manualLayout.w==0.75
+a,b=c._charts
+assert a.y_axis.axId!=b.y_axis.axId and b.y_axis.crosses=="max"
+assert b.y_axis.title.tx.rich.p[0].r[0].t=="Costs"
+assert b.series[0].val.numRef.f.endswith("$D$2:$D$4")`)
+}

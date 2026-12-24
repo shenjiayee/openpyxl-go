@@ -101,19 +101,43 @@ func (s *Worksheet) PivotTables() ([]PivotInfo, error) {
 				Source  struct {
 					Ref   string `xml:"ref,attr"`
 					Sheet string `xml:"sheet,attr"`
+					Link  string `xml:"id,attr"`
+					Name  string `xml:"name,attr"`
 				} `xml:"cacheSource>worksheetSource"`
 			}
 			if err := xml.Unmarshal([]byte(p[name]), &cache); err != nil {
 				return nil, err
 			}
+			if cache.Source.Link != "" {
+				info.RefreshOnLoad = cache.Refresh
+				continue
+			}
 			info.SourceSheet = cache.Source.Sheet
-			info.Source = cache.Source.Ref
+			for _, pair := range s.book.renames {
+				if strings.EqualFold(pair[0], info.SourceSheet) {
+					info.SourceSheet = pair[1]
+				}
+			}
+			info.Source = strings.ReplaceAll(cache.Source.Ref, "$", "")
+			if info.Source == "" && cache.Source.Name != "" {
+				for _, sheet := range s.book.sheets {
+					for _, table := range sheet.extras.tables {
+						if strings.EqualFold(table.Name, cache.Source.Name) {
+							info.SourceSheet, info.Source = sheet.name, table.Range
+						}
+					}
+				}
+			}
 			info.RefreshOnLoad = cache.Refresh
 		}
 		out = append(out, info)
 	}
 	for _, v := range s.extras.pivots {
-		out = append(out, PivotInfo{v.Name, s.name, v.Source, v.Destination, true})
+		source := s.extras.pivotOptions[v.Name].SourceSheet
+		if source == "" {
+			source = s.name
+		}
+		out = append(out, PivotInfo{v.Name, source, v.Source, v.Destination, true})
 	}
 	return out, nil
 }

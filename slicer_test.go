@@ -155,3 +155,73 @@ assert len(slicers)==2 and len(caches)==2, (slicers,caches)`)
 		t.Fatal("data model part lost on second save")
 	}
 }
+
+func TestSlicerSelection(t *testing.T) {
+	b, s := pivotBook(t)
+	must(t, s.Append("North", "Q2", 90, 10))
+	must(t, s.AddPivotWithOptions(PivotTable{"Results", "A1:D6", "F1"}, PivotOptions{Rows: []string{"Region"}, Columns: []string{"Quarter"}, Measures: []PivotMeasure{{Field: "Sales"}}, Include: map[string][]string{"Region": {"East", "North"}}}))
+	must(t, s.AddSlicer(Slicer{Pivot: "Results", Field: "Region", Style: "SlicerStyleLight2"}))
+	check := func(sheet *Worksheet) {
+		t.Helper()
+		got, err := sheet.Slicers()
+		must(t, err)
+		if len(got) != 1 || got[0].Style != "SlicerStyleLight2" || !reflect.DeepEqual(got[0].Selected, []string{"East", "North"}) {
+			t.Fatal(got)
+		}
+	}
+	check(s)
+	file := filepath.Join(t.TempDir(), "selection.xlsx")
+	must(t, b.Save(file))
+	loaded, err := LoadWorkbook(file)
+	must(t, err)
+	check(loaded.Sheets()[0])
+	checkPython(t, file, `import zipfile,xml.etree.ElementTree as ET
+with zipfile.ZipFile(sys.argv[1]) as z:
+ root=ET.fromstring(z.read("xl/slicerCaches/slicerCache1.xml"))
+ assert [i.get("s") for i in root.findall(".//{*}i")]==["true","false","true"]
+assert "West" not in [c.value for c in s["F"]]`)
+}
+
+func TestLoadedLayoutAndSelection(t *testing.T) {
+	b, s := pivotBook(t)
+	must(t, s.AddPivotWithOptions(PivotTable{"Results", "A1:D5", "F1"}, PivotOptions{Rows: []string{"Region"}, Columns: []string{"Quarter"}, Measures: []PivotMeasure{{Field: "Sales"}}}))
+	view, err := b.AddSheet("View")
+	must(t, err)
+	must(t, view.AddSlicer(Slicer{Name: "Filter", Pivot: "Results", Field: "Region"}))
+	reload := func() {
+		file := filepath.Join(t.TempDir(), "pivot.xlsx")
+		must(t, b.Save(file))
+		b, err = LoadWorkbook(file)
+		must(t, err)
+		s = b.Sheets()[0]
+		view = b.Sheets()[1]
+	}
+	reload()
+	bad, err := s.PivotLayout("Results")
+	must(t, err)
+	bad.Rows = []string{"Missing"}
+	if s.SetPivotLayout("Results", bad) == nil {
+		t.Fatal("invalid layout accepted")
+	}
+	if view.SetSlicerSelection("Filter", []string{"Missing"}) == nil {
+		t.Fatal("bad label")
+	}
+	must(t, view.SetSlicerSelection("Filter", []string{"West"}))
+	reload()
+	got, err := view.Slicers()
+	must(t, err)
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Selected, []string{"West"}) {
+		t.Fatal(got)
+	}
+	opts, err := s.PivotLayout("Results")
+	must(t, err)
+	opts.Rows, opts.Columns = opts.Columns, opts.Rows
+	must(t, s.SetPivotLayout("Results", opts))
+	must(t, view.SetSlicerSelection("Filter", nil))
+	reload()
+	opts, err = s.PivotLayout("Results")
+	must(t, err)
+	if len(opts.Include) != 0 || opts.Rows[0] != "Quarter" {
+		t.Fatal(opts)
+	}
+}

@@ -239,6 +239,10 @@ func axisIndex(plotArea *document, axis string) (int, error) {
 		if y >= 0 {
 			return y, nil
 		}
+	case "y2":
+		if len(cats) > 0 && len(vals) > 1 {
+			return vals[1], nil
+		}
 	case "z":
 		if z >= 0 {
 			return z, nil
@@ -248,13 +252,13 @@ func axisIndex(plotArea *document, axis string) (int, error) {
 }
 
 // SetChartAxis replaces settings on the x (category/first value), y (value)
-// or z (series) axis of a chart. Chart objects are indexed like Objects.
+// y2 (secondary value) or z (series) axis of a chart. Chart objects are indexed like Objects.
 // If both Min and Max are nil the automatic bounds are kept.
-// SetChartAxis 替换图表 x（类别/首个数值）、y（数值）或 z（系列）轴的设置。图表索引与 Objects 一致。
+// SetChartAxis 替换图表 x（类别/首个数值）、y（数值）、y2（次数值）或 z（系列）轴的设置。图表索引与 Objects 一致。
 // Min 和 Max 均为 nil 时使用自动边界。
 func (s *Worksheet) SetChartAxis(index int, axis string, opts ChartAxis) error {
 	axis = strings.ToLower(axis)
-	if axis != "x" && axis != "y" && axis != "z" {
+	if axis != "x" && axis != "y" && axis != "y2" && axis != "z" {
 		return fmt.Errorf("invalid chart axis %q", axis)
 	}
 	if err := validateChartAxis(opts); err != nil {
@@ -511,7 +515,7 @@ func chartColor(c string) (string, error) {
 	if strings.HasPrefix(c, "theme:") {
 		return "", fmt.Errorf("chart colors must use RRGGBB or AARRGGBB")
 	}
-	if !checkColor(c) {
+	if strings.ContainsAny(c, "@:") || !checkColor(c) {
 		return "", fmt.Errorf("invalid chart color")
 	}
 	c = strings.ToUpper(c)
@@ -874,4 +878,77 @@ func (s *Worksheet) SetObjectName(index int, name string) error {
 	doc.blocks[bi].raw = raw[:loc[0]] + setAttr(raw[loc[0]:loc[1]], "name", name) + raw[loc[1]:]
 	s.book.source[file] = doc.String()
 	return nil
+}
+
+// SetChartSeriesData replaces a series source and discards stale cached points.
+// SetChartSeriesData 替换系列数据源并移除旧数据点缓存。
+func (s *Worksheet) SetChartSeriesData(index, series int, sheet, categories, values, sizes string) error {
+	src, err := s.book.Sheet(sheet)
+	if err != nil {
+		return err
+	}
+	if src.chartOnly {
+		return src.gridError()
+	}
+	cat, n, err := chartRange(src.name, categories)
+	if err != nil {
+		return err
+	}
+	val, m, err := chartRange(src.name, values)
+	if err != nil || m != n {
+		return fmt.Errorf("invalid series values or length")
+	}
+	return s.editChartSeries(index, series, func(tag string, ser *document, p, _ string) error {
+		put := func(key, ref, data string) {
+			wrap := func(name, body string) string { return "<" + p + name + ">" + body + "</" + p + name + ">" }
+			ser.put(key, wrap(key, wrap(ref, wrap("f", data))))
+		}
+		if tag == "bubbleChart" {
+			size, count, err := chartRange(src.name, sizes)
+			if err != nil || count != n {
+				return fmt.Errorf("invalid bubble size range")
+			}
+			put("bubbleSize", "numRef", size)
+		} else if sizes != "" {
+			return fmt.Errorf("sizes require a bubble chart")
+		}
+		if tag == "scatterChart" || tag == "bubbleChart" {
+			put("xVal", "numRef", cat)
+			put("yVal", "numRef", val)
+		} else {
+			put("cat", "strRef", cat)
+			put("val", "numRef", val)
+		}
+		return nil
+	})
+}
+
+// SetChartLayout sets the plot rectangle in fractions of the chart area.
+// SetChartLayout 按图表区域的比例设置绘图区矩形。
+func (s *Worksheet) SetChartLayout(index int, x, y, width, height float64) error {
+	if !finite(x+y+width+height) || x < 0 || y < 0 || width <= 0 || height <= 0 || x+width > 1 || y+height > 1 {
+		return fmt.Errorf("invalid plot rectangle")
+	}
+	return s.editChart(index, func(raw string) (string, error) {
+		root, err := splitXML(raw)
+		if err != nil {
+			return "", err
+		}
+
+		chart, err := splitXML(root.get("chart"))
+		if err != nil {
+			return "", err
+		}
+		plot, err := splitXML(chart.get("plotArea"))
+		if err != nil {
+			return "", err
+		}
+		layout := fmt.Sprintf(`<layout xmlns="%s"><manualLayout><layoutTarget val="inner"/><xMode val="edge"/><yMode val="edge"/><x val="%g"/><y val="%g"/><w val="%g"/><h val="%g"/></manualLayout></layout>`, chartNS, x, y, width, height)
+
+		deleteBlocks(&plot, "layout")
+		plot.blocks = slices.Insert(plot.blocks, 0, xmlBlock{"layout", layout})
+		chart.put("plotArea", plot.String())
+		root.put("chart", chart.String())
+		return root.String(), nil
+	})
 }

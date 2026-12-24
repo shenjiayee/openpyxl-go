@@ -17,10 +17,11 @@ const (
 )
 
 type refMapping struct {
-	sheet   string
-	mapCell func(first, last position) (position, position, refStatus)
-	mapCols func(first, last int) (int, int, refStatus)
-	mapRows func(first, last int) (int, int, refStatus)
+	external bool
+	sheet    string
+	mapCell  func(first, last position) (position, position, refStatus)
+	mapCols  func(first, last int) (int, int, refStatus)
+	mapRows  func(first, last int) (int, int, refStatus)
 }
 
 func axisRangeMap(insert bool, at, count int) func(first, last int) (int, int, refStatus) {
@@ -368,6 +369,17 @@ func rewriteFormulaRefs(expr, sheetOf string, m *refMapping) (string, error) {
 	changed := false
 	i := 0
 	for i < len(expr) {
+		// A single sheet edit cannot shift the shared address of a 3-D reference.
+		// 单页变更不能平移三维引用中各页共用的地址。
+		if n := sheetSpan(expr, i); n > 0 {
+			end := i + n
+			if _, next, ok := parseRefToken(expr, end); ok {
+				end = next
+			}
+			out.WriteString(expr[i:end])
+			i = end
+			continue
+		}
 		c := expr[i]
 		if c == '"' {
 			j := i + 1
@@ -387,9 +399,31 @@ func rewriteFormulaRefs(expr, sheetOf string, m *refMapping) (string, error) {
 			continue
 		}
 		if c == '[' {
+			// Parse the complete external prefix before emitting it. A deleted
+			// target must become #REF! without a leftover workbook index.
+			// 先识别完整外部引用，删除目标时避免在 #REF! 前残留工作簿编号。
+			if m.external && len(expr)-i > len(m.sheet) && strings.EqualFold(expr[i:i+len(m.sheet)+1], m.sheet+"!") {
+				end := i + strings.IndexByte(m.sheet, ']') + 1
+				ref, next, ok := parseRefToken(expr, end)
+				if ok && ref.external && ref.kind >= 0 {
+					ref.sheetPrefix = expr[i:end] + ref.sheetPrefix
+					repl, err := mapParsedRef(ref, m)
+					if err != nil {
+						return "", err
+					}
+					changed = changed || repl != expr[i:next]
+					out.WriteString(repl)
+					i = next
+					continue
+				}
+			}
 			depth := 1
 			j := i + 1
 			for j < len(expr) && depth > 0 {
+				if expr[j] == '\'' && j+1 < len(expr) {
+					j += 2
+					continue
+				}
 				if expr[j] == '[' {
 					depth++
 				} else if expr[j] == ']' {
@@ -425,7 +459,7 @@ func rewriteFormulaRefs(expr, sheetOf string, m *refMapping) (string, error) {
 			continue
 		}
 		repl := raw
-		if !ref.external && ref.sheet != "" || !ref.hasSheet {
+		if ref.external == m.external {
 			apply := ref.hasSheet && strings.EqualFold(ref.sheet, m.sheet) ||
 				!ref.hasSheet && sheetOf != "" && strings.EqualFold(sheetOf, m.sheet)
 			if apply {
@@ -680,7 +714,7 @@ func rewriteChartXML(raw string, m *refMapping) (string, error) {
 	return out, nil
 }
 
-func rewritePivotCacheRef(raw, sheetName string, m *refMapping) (string, bool, error) {
+func rewritePivotCacheRef(raw, sheetName string, m *refMapping, renames [][2]string) (string, bool, error) {
 	if !strings.Contains(raw, "worksheetSource") {
 		return raw, false, nil
 	}
@@ -701,7 +735,16 @@ func rewritePivotCacheRef(raw, sheetName string, m *refMapping) (string, bool, e
 			if ws.tag != "worksheetSource" {
 				continue
 			}
-			if !strings.EqualFold(attr(ws.raw, "sheet"), sheetName) {
+			if attr(ws.raw, "id") != "" {
+				continue
+			}
+			source := attr(ws.raw, "sheet")
+			for _, pair := range renames {
+				if strings.EqualFold(source, pair[0]) {
+					source = pair[1]
+				}
+			}
+			if !strings.EqualFold(source, sheetName) {
 				continue
 			}
 			ref := attr(ws.raw, "ref")
