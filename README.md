@@ -2,7 +2,7 @@
 
 openpyxl-go 使用 Go 标准库读写 Excel 工作簿（`.xlsx`），以 Python openpyxl 3.1.5 为行为基准。
 
-[中文 API 手册](doc/api.md) · [开发和验证](doc/development.md) · [销售报表示例](examples/report/main.go)
+[开发进度与未测试项目](doc/progress.md) · [中文 API 手册](doc/api.md) · [开发和验证](doc/development.md) · [销售报表示例](examples/report/main.go)
 
 ## 运行示例
 
@@ -48,7 +48,7 @@ func main() {
 | 合并或取消合并 | `sheet.MergeCells("A1:C1")`、`sheet.UnmergeCells("A1:C1")` |
 | 查询合并区域 | `sheet.MergedRanges()` |
 
-上述写操作均返回错误。合并时只保留左上角的值，取消合并不会恢复其他值。修改某一项格式时，先读出原样式，修改后再调用 `SetStyle`。支持常用数字格式、字体、纯色和渐变填充、对齐、换行、边框、富文本和命名样式。颜色可使用 RRGGBB、AARRGGBB 或主题色。
+上述写操作均返回错误。合并时只保留左上角的值，取消合并不会恢复其他值。修改某一项格式时，先读出原样式，修改后再调用 `SetStyle`。支持常用数字格式、字体、纯色和图案填充、两端及多段渐变、对齐、换行、旋转/缩进、边框、富文本和命名样式。颜色可使用 RRGGBB、AARRGGBB、主题色或索引色。
 
 日期和时间使用 `time.Time`，以 UTC 保存原始钟面时间，精度为毫秒。纯时间用公元 0 年 1 月 1 日表示。累计时长使用 `time.Duration`。自动识别 1900 和 1904 日期系统。
 
@@ -85,8 +85,9 @@ func printRows(path string) error {
 | 批注和链接 | `SetComment`、`Comment`、`SetHyperlink`、`Hyperlink` | 传统批注、网页、邮件和工作簿内部链接 |
 | 数据验证 | `AddDataValidation`、`DataValidations` | 整数、小数、列表、日期、时间、文本长度和自定义公式 |
 | 条件格式 | `AddColorScale`、`AddFormulaRule` | 双色渐变、公式规则、数据条、图标集、重复值和排名 |
-| 绘图 | `AddChart`、`AddImage`、`Objects` | 多系列、组合图、散点、雷达、面积、圆环等八类图表，PNG、JPEG 图片和对象提取 |
-| 透视表 | `AddPivotTable`、`PivotTables` | 支持多列分组、标签筛选、求和、计数、均值和极值。多维场景使用 `AddPivotWithOptions` |
+| 绘图 | `AddChart`、`AddImage`、`Objects` | 十八种图表配置、次坐标轴、系列数据源与绘图区布局，PNG、JPEG 图片和对象提取 |
+| 透视表 | `AddPivotTable`、`AddPivotWithOptions`、`PivotTables` | 支持多列分组、行列交叉布局、多度量值、标签筛选、求和、计数、均值和极值，跨页与外部快照、行列小计、布局重建及切片器多选 |
+| 数据模型 | `HasDataModel` | 检测与替换 Power Pivot 模型部件。可选的 `SaveWithExcelModel` 依赖 Windows 桌面 Excel，实机运行未测试 |
 | 宏文件 | `HasMacros` | 保留原有 VBA 部件，含宏工作簿使用 `.xlsm` 另存，不创建、修改或执行 VBA |
 
 新建透视表会立即写入结果，另存时根据当前源数据重新生成输出和缓存。已从文件载入的透视表按原定义保留，修改源数据后需要在 Excel 中刷新。视图和验证设置由 Excel 应用，Go 的 `SetCell` 不执行数据验证规则。

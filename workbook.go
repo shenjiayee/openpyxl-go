@@ -12,6 +12,7 @@ import (
 // Workbook keeps worksheets in workbook order.
 // Workbook 按工作簿中的顺序保存工作表。
 type Workbook struct {
+	modelData           string
 	active              *Worksheet
 	settings            bookSettings
 	reordered           bool

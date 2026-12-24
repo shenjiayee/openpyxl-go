@@ -55,11 +55,11 @@ func (s *Worksheet) DeleteObject(index int) error {
 			return err
 		}
 		for i, v := range d.blocks {
-			id, _, _, err := objectInfo(v.raw)
+			meta, err := objectInfo(v.raw)
 			if err != nil {
 				return err
 			}
-			if id == "" {
+			if meta.ID == "" {
 				continue
 			}
 			if index > 0 {
@@ -85,12 +85,12 @@ func (s *Worksheet) DeleteObject(index int) error {
 				// 避免删除一个对象后使另一个对象的引用失效。
 				// Anchors can share a relationship ID. Check the remaining drawing before
 				// unlinking it so deleting one object cannot break another anchor.
-				used, err := referencesID(p[file], id)
+				used, err := referencesID(p[file], meta.ID)
 				if err != nil {
 					return err
 				}
 				if !used {
-					if err := p.unlink(file, id); err != nil {
+					if err := p.unlink(file, meta.ID); err != nil {
 						return err
 					}
 				}

@@ -72,3 +72,14 @@ go test -race -count=1 ./...
 - 原库公开接口按用途映射到[中文 API 手册](api.md)。已覆盖的操作与未验证的部分见[兼容性清单](compatibility.md)。
 
 当前版本与开发状态见[开发进度](progress.md)。
+
+## 桌面 Excel 集成验证（未测试）
+
+在已安装 Power Pivot 的 Windows 测试机上，可以显式启用模型创建测试。该测试会启动独立的 Excel 实例并使用临时工作簿。
+
+```powershell
+$env:OPENPYXL_EXCEL_MODEL = "1"
+go test -count=1 -run '^TestModelPlanValidation$' .
+```
+
+默认测试检查参数、取消操作与二进制部件往返。另需用桌面 Excel 验证多选切片器、透视表刷新、线程式批注及迷你图渲染。

@@ -112,3 +112,88 @@ func (b *Workbook) writeExternal(p parts, book *document, file string) error {
 	book.put("externalReferences", refs.String())
 	return nil
 }
+
+// SetExternalLink changes the target without renumbering formula references.
+// SetExternalLink 修改外部目标，保留公式中从 1 开始的引用编号。
+func (b *Workbook) SetExternalLink(index int, target string) error {
+	links, err := b.ExternalLinks()
+	if err != nil {
+		return err
+	}
+	if index < 1 || index > len(links) {
+		return fmt.Errorf("invalid external link index")
+	}
+	if _, err := NewWorkbook().AddExternalLink(target, "Sheet"); err != nil {
+		return err
+	}
+	loaded := len(links) - len(b.settings.external)
+	if index > loaded {
+		b.settings.external[index-loaded-1].target = target
+		return nil
+	}
+	root, err := splitXML(b.source[b.bookPath])
+	if err != nil {
+		return err
+	}
+	refs, err := splitXML(root.get("externalReferences"))
+	if err != nil {
+		return err
+	}
+	for _, entry := range refs.blocks {
+		if entry.tag != "externalReference" {
+			continue
+		}
+		index--
+		if index != 0 {
+			continue
+		}
+		path, err := b.source.target(b.bookPath, attr(entry.raw, "id"))
+		if err != nil {
+			return err
+		}
+		file := relFile(path)
+		rels, err := splitXML(b.source[file])
+		if err != nil {
+			return err
+		}
+		for i, r := range rels.blocks {
+			if pathKind(attr(r.raw, "Type")) == "externalLinkPath" && attr(r.raw, "TargetMode") == "External" {
+				rels.blocks[i].raw = setAttr(r.raw, "Target", target)
+				b.source[file] = rels.String()
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("missing external relationship")
+}
+
+// ShiftExternalReferences adjusts this workbook after a row or column edit in
+// a linked workbook. Positive counts insert, negative counts delete at start.
+// ShiftExternalReferences 在外部工作簿插删行列后更新本地引用。正数插入，负数删除。
+func (b *Workbook) ShiftExternalReferences(index int, sheet, axis string, start, count int) error {
+	links, err := b.ExternalLinks()
+	if err != nil {
+		return err
+	}
+	if index < 1 || index > len(links) || sheet == "" || len(b.sheets) == 0 {
+		return fmt.Errorf("invalid external sheet")
+	}
+	if axis != "row" && axis != "column" {
+		return fmt.Errorf("invalid axis")
+	}
+	limit := maxRow
+	if axis == "column" {
+		limit = maxCol
+	}
+	if start < 1 || start > limit || count == 0 || count > limit-start+1 || count < -(limit-start+1) {
+		return fmt.Errorf("invalid external shift")
+	}
+	name := fmt.Sprintf("[%d]%s", index, sheet)
+	n := max(count, -count)
+	m := rowShiftMapping(name, count > 0, start, n)
+	if axis == "column" {
+		m = colShiftMapping(name, count > 0, start, n)
+	}
+	m.external = true
+	return b.sheets[0].applyRefMap(m, nil, true)
+}

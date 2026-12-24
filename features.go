@@ -31,6 +31,9 @@ type DataValidation struct {
 type ColorScale struct{ Range, MinColor, MaxColor string }
 
 type sheetFeatures struct {
+	sparkXML                   string
+	threads                    []ThreadComment
+	threadsChanged             bool
 	tableFiles                 []string
 	pivotOptions               map[string]PivotOptions
 	visuals                    []visualRule
@@ -50,6 +53,7 @@ type sheetFeatures struct {
 	filter, freeze             string
 	drawings                   []drawing
 	pivots                     []PivotTable
+	slicers                    []Slicer
 }
 
 func (s *Worksheet) readFeatures() error {

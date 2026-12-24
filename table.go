@@ -135,3 +135,138 @@ func (s *Worksheet) writeTables(p parts, file string, d *document) error {
 	d.put("tableParts", group.String())
 	return nil
 }
+
+// RenameTableColumn updates the header and matching structured references in cell formulas.
+// RenameTableColumn 修改表头，并同步单元格公式中匹配的结构化引用。
+func (s *Worksheet) RenameTableColumn(table, oldName, newName string) error {
+	if strings.TrimSpace(newName) == "" || !validText(newName) || len([]rune(newName)) > 255 {
+		return fmt.Errorf("invalid table header")
+	}
+	for i, v := range s.extras.tables {
+		if !strings.EqualFold(v.Name, table) {
+			continue
+		}
+		r, err := parseRegion(v.Range)
+		if err != nil {
+			return err
+		}
+		var header position
+		for col := r.first.col; col <= r.last.col; col++ {
+			p := position{r.first.row, col}
+			label, _ := s.cells[p].Value.(string)
+			if strings.EqualFold(label, oldName) {
+				header = p
+			} else if strings.EqualFold(label, newName) {
+				return fmt.Errorf("duplicate table header")
+			}
+		}
+		if header.col == 0 || oldName == "" {
+			return fmt.Errorf("unknown table column")
+		}
+		var file, updated string
+		if i < len(s.extras.tableFiles) {
+			file = s.extras.tableFiles[i]
+			doc, err := splitXML(s.book.source[file])
+			if err != nil {
+				return err
+			}
+			columns, err := splitXML(doc.get("tableColumns"))
+			if err != nil {
+				return err
+			}
+			index := header.col - r.first.col
+			if index >= len(columns.blocks) || columns.blocks[index].tag != "tableColumn" {
+				return fmt.Errorf("inconsistent table columns")
+			}
+			columns.blocks[index].raw = setAttr(columns.blocks[index].raw, "name", newName)
+			doc.put("tableColumns", columns.String())
+			updated = doc.String()
+		}
+		if err := s.setAt(header, newName); err != nil {
+			return err
+		}
+		if file != "" {
+			s.book.source[file] = updated
+		}
+		for _, sh := range s.book.sheets {
+			for p, c := range sh.cells {
+				if c.DataType != "f" {
+					continue
+				}
+				rename := func(expr string) string {
+					return renameStructured(expr, table, oldName, newName, sh == s && r.contains(p))
+				}
+				switch f := c.Value.(type) {
+				case string:
+					c.Value = rename(f)
+				case ArrayFormula:
+					f.Formula = rename(f.Formula)
+					c.Value = f
+				}
+				if c != sh.cells[p] {
+					sh.cells[p] = c
+					sh.touch(p)
+				}
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown table %q", table)
+}
+
+func renameStructured(expr, table, oldName, newName string, local bool) string {
+	tokens, err := TokenizeFormula(expr)
+	if err != nil {
+		return expr
+	}
+	encode := strings.NewReplacer("'", "''", "[", "'[", "]", "']", "#", "'#", "@", "'@")
+	old, newText := encode.Replace(oldName), encode.Replace(newName)
+	var out strings.Builder
+	for i, t := range tokens {
+		text := t.Text
+		if t.Kind == "reference" && strings.HasPrefix(text, "[") {
+			applies := local
+			if i > 0 && tokens[i-1].Kind == "reference" {
+				applies = strings.EqualFold(tokens[i-1].Text, table)
+				if i >= 2 && strings.HasPrefix(tokens[i-2].Text, "[") {
+					applies = false
+				}
+			}
+			if applies {
+				// Match only leaf column selectors, preserving qualifiers such as #Headers.
+				// 只替换最内层列选择器，保留 #Headers 等限定符。
+				for j := 0; j < len(text); {
+					if text[j] == '\'' && j+1 < len(text) {
+						out.WriteString(text[j : j+2])
+						j += 2
+						continue
+					}
+					if text[j] == '[' {
+						start := j + 1
+						if start < len(text) && text[start] == '@' {
+							start++
+						}
+						end := start
+						for end < len(text) && text[end] != '[' && text[end] != ']' {
+							if text[end] == '\'' && end+1 < len(text) {
+								end++
+							}
+							end++
+						}
+						if end < len(text) && text[end] == ']' && strings.EqualFold(text[start:end], old) {
+							out.WriteString(text[j:start])
+							out.WriteString(newText)
+							j = end
+							continue
+						}
+					}
+					out.WriteByte(text[j])
+					j++
+				}
+				continue
+			}
+		}
+		out.WriteString(text)
+	}
+	return out.String()
+}
